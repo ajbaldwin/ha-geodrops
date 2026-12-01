@@ -43,9 +43,9 @@ class BatteryTrend:
     """A probe's battery outlook, from its voltage history."""
 
     outlook: BatteryOutlook | None
-    """None until there is a week of history (unless already below the floor)."""
+    """None until there is a smoothed week of history (unless below the floor)."""
     slope: float | None
-    """mV a day over the last week, smoothed; None without a week of history."""
+    """mV a day over the last week, smoothed; None until a smoothed week (10 days)."""
     daily: tuple[tuple[date, float], ...]
     """Median voltage of each UTC day, oldest first."""
 
@@ -55,7 +55,9 @@ def battery_trend(points: Iterable[BatteryPoint]) -> BatteryTrend:
 
     Each day's readings are reduced to their median, and each day's value to
     the median of it and the two days before, so a stray reading can't raise
-    a warning. Then, for each day:
+    a warning. The first two days lack those two days before them, and the
+    oldest is often only a few hours of readings (the history starts mid-day),
+    so the week's slope never starts from either. Then, for each day:
 
     - Replace now: falling 20 mV a day or more over the week, or below 4.4 V.
     - Replace soon: falling 10 mV a day or more, and below 5.4 V.
@@ -83,6 +85,8 @@ def battery_trend(points: Iterable[BatteryPoint]) -> BatteryTrend:
     hold_until: float | None = None
     for i, day in enumerate(days):
         start = _week_before(days, i)
+        if start is not None and start < SMOOTHING_DAYS - 1:
+            start = None
         slope = None
         if start is not None:
             slope = (smoothed[i] - smoothed[start]) / (day - days[start]).days
