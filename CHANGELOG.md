@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.4-beta.1 — Battery warning fix
+**Fixed**
+- **Battery Status no longer warns to replace the batteries because of a few stray voltage readings** at the start of the 14-day history; such a false warning used to stay until those readings aged out.
+
+**Changed**
+- **Battery Status shows unknown for about 10 days on a new probe**, up from about a week, so stray early readings can't start a warning.
+
+No entity changes.
+
 ## 0.9.3 — Marketplace page fixes
 **Changed**
 - **The GeoDrops link in the README now opens geodrops.com.**
