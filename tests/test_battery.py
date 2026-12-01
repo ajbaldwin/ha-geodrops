@@ -70,6 +70,28 @@ def test_short_history_is_unknown():
     assert trend.slope is None
 
 
+def test_slope_waits_for_a_fully_smoothed_week():
+    # The week's first day must be a median of three days: 10 days of history.
+    assert battery_trend(_points([5300] * 9)).slope is None
+    assert battery_trend(_points([5300] * 10)).slope == 0
+
+
+@pytest.mark.parametrize("bad_day", [0, 1])
+def test_stray_readings_early_in_the_history_are_no_warning(bad_day):
+    # The fetch window starts mid-day, so the oldest day can be a few hours of
+    # readings. When those few are bogus, the day's median is too, and before
+    # three days are in hand the smoothing can't outvote it.
+    daily = _declining(5300, 14, -4)
+    points = [p for p in _points(daily) if (p.read_at - START).days != bad_day]
+    points += [
+        BatteryPoint(START + timedelta(days=bad_day, hours=18 + h), 5600)
+        for h in range(4)
+    ]
+    trend = battery_trend(points)
+    assert trend.outlook == "ok"
+    assert trend.slope == pytest.approx(-4)
+
+
 def test_no_history_is_unknown():
     assert battery_trend([]) == BatteryTrend(outlook=None, slope=None, daily=())
 

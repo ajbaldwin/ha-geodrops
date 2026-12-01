@@ -272,7 +272,8 @@ from the last 14 days of readings (fetched twice a day):
 A drained pack's voltage climbs back for a few days when it rests, so Replace
 now stays until the voltage is back above where it was when the fall began.
 Fresh batteries clear it within about two days. Battery Status is `unknown`
-until a probe has a week of readings.
+until a probe has about 10 days of readings: a week, plus the days that
+smooth out stray readings at its start.
 
 The thresholds come from GeoDrops' fleet: 166 probes over two months.
 Of 8 batteries that ran out in that time, 6 showed Replace soon at least a
