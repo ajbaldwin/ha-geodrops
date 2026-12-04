@@ -8,6 +8,7 @@ from custom_components.geodrops.sensor import (
     SENSOR_DESCRIPTIONS,
     WATERING_DESCRIPTIONS,
 )
+from custom_components.geodrops.switch import ACTIVE_DESCRIPTION
 
 ALL_SENSORS = (*SENSOR_DESCRIPTIONS, LAST_READING_DESCRIPTION, *WATERING_DESCRIPTIONS)
 ROOT = Path(__file__).parent.parent / "custom_components" / "geodrops"
@@ -84,3 +85,25 @@ def test_binary_sensor_translations_match_descriptions():
 def test_binary_sensor_icons_only_reference_real_binary_sensors():
     icons = _load("icons.json")["entity"]["binary_sensor"]
     assert set(icons) <= {d.translation_key for d in BINARY_SENSOR_DESCRIPTIONS}
+
+
+def test_every_flow_field_has_a_description():
+    # quality scale config-flow: each field needs a data_description
+    strings = _load("strings.json")
+    missing = [
+        f"{flow}.{step}.{field}"
+        for flow in ("config", "options")
+        for step, entry in strings[flow]["step"].items()
+        for field in entry.get("data", {})
+        if field not in entry.get("data_description", {})
+    ]
+    assert missing == []
+
+
+def test_switch_translations_and_icons_match_descriptions():
+    strings = _load("strings.json")["entity"]["switch"]
+    icons = _load("icons.json")["entity"]["switch"]
+    assert set(strings) == {ACTIVE_DESCRIPTION.translation_key}
+    assert strings[ACTIVE_DESCRIPTION.translation_key]["name"]
+    assert set(icons) == {ACTIVE_DESCRIPTION.translation_key}
+    assert [k for k in [*strings, *icons] if not KEY.match(k)] == []

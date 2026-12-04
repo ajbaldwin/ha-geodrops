@@ -22,7 +22,7 @@
           "area_id": "Area (optional)"
         },
         "data_description": {
-          "serial": "The probe's serial number as shown in the GeoDrops app. It must have reported in the last 12 hours.",
+          "serial": "The probe's serial number as shown in the GeoDrops app. It must have reported in the last week.",
           "name": "The name of the probe's device in Home Assistant.",
           "area_id": "The area to put the new device in. You can change it later on the device page."
         }
@@ -82,7 +82,7 @@
           "area_id": "Area (optional)"
         },
         "data_description": {
-          "serial": "The probe's serial number as shown in the GeoDrops app. It must have reported in the last 12 hours.",
+          "serial": "The probe's serial number as shown in the GeoDrops app. It must have reported within the BigQuery lookback in Advanced Options (12 hours by default).",
           "name": "The name of the probe's device in Home Assistant.",
           "area_id": "The area to put the new device in. You can change it later on the device page."
         }
@@ -91,6 +91,9 @@
         "title": "Remove a probe",
         "data": {
           "device": "Probe to remove"
+        },
+        "data_description": {
+          "device": "The probe to stop reading. Its device and entities are removed from Home Assistant."
         }
       },
       "settings": {

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.4-beta.2 — Private diagnostics
+**Changed**
+- **Diagnostics no longer include your probes' serials, device ids, names or areas**, so they're safe to attach to a public issue; probes are listed as probe_1, probe_2 and so on.
+- **The probe serial help text says how recently a probe must have reported**: within the last week when you set up the integration, and within the lookback in Advanced Options when you add a probe later.
+- **Removing a probe explains that its device and entities are removed too.**
+
+No entity changes.
+
 ## 0.9.4-beta.1 — Battery warning fix
 **Fixed**
 - **Battery Status no longer warns to replace the batteries because of a few stray voltage readings** at the start of the 14-day history; such a false warning used to stay until those readings aged out.
