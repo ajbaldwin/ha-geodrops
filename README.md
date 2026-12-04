@@ -453,8 +453,8 @@ update.
 **Reporting a problem.** Enable debug logging (Settings → Devices & services
 → GeoDrops → ⋮ → Enable debug logging), reproduce the problem, then disable
 it to download the log. Also download diagnostics from the same menu; they
-include each probe's last reading and the last error, with the key and
-project id removed. Attach both to an
+include each probe's last reading and the last error, with the key, the
+project id and the probes' serials, device ids, names and areas removed. Attach both to an
 [issue](https://github.com/ajbaldwin/ha-geodrops/issues).
 
 ## Removing the integration

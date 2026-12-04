@@ -15,7 +15,6 @@ from aiogeodrops import (
 import voluptuous as vol
 
 from homeassistant.config_entries import (
-    ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
@@ -31,6 +30,7 @@ from homeassistant.helpers.selector import (
 
 from . import const
 from .const import DeviceConfig
+from .coordinator import GeoDropsConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -301,7 +301,9 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry: ConfigEntry) -> GeoDropsOptionsFlow:
+    def async_get_options_flow(
+        config_entry: GeoDropsConfigEntry,
+    ) -> GeoDropsOptionsFlow:
         """Return the options flow."""
         return GeoDropsOptionsFlow()
 

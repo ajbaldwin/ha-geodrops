@@ -71,7 +71,6 @@ async def test_diagnostics_redact_the_key_and_project(hass):
     }
     assert "secret" not in str(diag)
     assert "my-project" not in str(diag)
-    assert diag["entry"]["options"] == dict(entry.options)
     assert diag["coordinator"] == {
         "last_update_success": True,
         "last_exception": None,
@@ -80,12 +79,71 @@ async def test_diagnostics_redact_the_key_and_project(hass):
     }
 
 
+async def test_diagnostics_redact_probe_identifiers(hass):
+    # GeoDrops' table is public, so a serial or device id is enough to read a
+    # probe's data; names and areas describe the user's home.
+    entry = await _setup(hass)
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert diag["entry"]["options"] == {
+        const.CONF_DEVICES: [
+            {
+                "serial": "**REDACTED**",
+                "device_id": "**REDACTED**",
+                "name": "**REDACTED**",
+            },
+            {
+                "serial": "**REDACTED**",
+                "device_id": "**REDACTED**",
+                "name": "**REDACTED**",
+            },
+        ]
+    }
+    assert list(diag["probes"]) == ["probe_1", "probe_2"]
+    text = json_dumps(diag)
+    for identifier in ("AAA111", "BBB222", "1001", "1002", "Front", "Back"):
+        assert identifier not in text
+
+
+async def test_diagnostics_keep_probe_settings_that_identify_nothing(hass):
+    entry = await _setup(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            const.CONF_LOOKBACK_HOURS: 24,
+            const.CONF_DEVICES: [
+                {
+                    "serial": "AAA111",
+                    "device_id": 1001,
+                    "name": "Front",
+                    "area_id": "garden",
+                    "active": False,
+                },
+            ],
+        },
+    )
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+
+    assert diag["entry"]["options"] == {
+        const.CONF_LOOKBACK_HOURS: 24,
+        const.CONF_DEVICES: [
+            {
+                "serial": "**REDACTED**",
+                "device_id": "**REDACTED**",
+                "name": "**REDACTED**",
+                "area_id": "**REDACTED**",
+                "active": False,
+            },
+        ],
+    }
+
+
 async def test_diagnostics_show_each_probes_last_reading(hass):
     entry = await _setup(hass)
     probes = (await async_get_config_entry_diagnostics(hass, entry))["probes"]
 
-    front = probes["AAA111"]
-    assert front["device_id"] == 1001
+    front = probes["probe_1"]
+    assert "device_id" not in front["reading"]
     assert front["last_seen_in_poll"] is not None
     assert front["reading"]["moisture_pct"] == 42.0
     assert front["reading"]["read_at"] == READ_AT
@@ -93,8 +151,7 @@ async def test_diagnostics_show_each_probes_last_reading(hass):
     assert front["reading"]["next_action"] == ["ATT_DW_NEW", "DW_M_LOW12"]
     json_dumps(probes)
     # a probe the poll hasn't returned yet
-    assert probes["BBB222"] == {
-        "device_id": 1002,
+    assert probes["probe_2"] == {
         "last_seen_in_poll": None,
         "reading": None,
         "battery": {"outlook": None, "slope_mv_per_day": None, "daily_mv": []},
@@ -107,7 +164,7 @@ async def test_diagnostics_show_each_probes_battery_trend(hass):
     entry = await _setup(hass, history=history)
     probes = (await async_get_config_entry_diagnostics(hass, entry))["probes"]
 
-    battery = probes["AAA111"]["battery"]
+    battery = probes["probe_1"]["battery"]
     assert battery["outlook"] == "ok"
     assert battery["slope_mv_per_day"] == -4.0
     assert battery["daily_mv"][0] == ["2026-09-16", 5400.0]
@@ -154,6 +211,20 @@ async def test_diagnostics_redact_the_service_account_from_the_last_error(hass):
         "403 Access Denied: **REDACTED** cannot use **REDACTED** in **REDACTED**"
     )
     assert "key-project" not in str(diag)
+
+
+async def test_diagnostics_redact_probe_identifiers_from_the_last_error(hass):
+    entry = await _setup(hass)
+    with patch_client(
+        "fetch_latest",
+        side_effect=GeoDropsQueryError("Bad value AAA111 for device 1001 (10010)"),
+    ):
+        await entry.runtime_data.async_refresh()
+
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert diag["coordinator"]["last_exception"].endswith(
+        "Bad value **REDACTED** for device **REDACTED** (10010)"
+    )
 
 
 async def test_diagnostics_with_an_unparseable_stored_key(hass):
