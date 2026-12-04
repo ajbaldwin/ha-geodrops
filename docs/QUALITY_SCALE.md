@@ -77,7 +77,7 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 | Rule | Status | Notes |
 | --- | --- | --- |
 | devices | Done | One device per probe with serial and model. |
-| diagnostics | Done | `diagnostics.py`. The key and project id are redacted, including from the last error. Probe serials, GeoDrops device ids, names and areas are redacted too, since the public table can be read with a serial or device id; probes are listed as `probe_1`, `probe_2`, ... |
+| diagnostics | Done | `diagnostics.py`. The key and project id are redacted, including from the last error. Probe serials, GeoDrops device ids, names and areas are redacted too, serials and device ids also from the last error, since the public table can be read with a serial or device id; probes are listed as `probe_1`, `probe_2`, ... |
 | discovery | Exempt | Cloud data source; nothing to discover on the network. |
 | discovery-update-info | Exempt | Same. |
 | docs-data-update | Done | README "Polling and cost", "Advanced Options" and the availability rules under "Sensors". |

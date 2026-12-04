@@ -143,6 +143,7 @@ async def test_diagnostics_show_each_probes_last_reading(hass):
     probes = (await async_get_config_entry_diagnostics(hass, entry))["probes"]
 
     front = probes["probe_1"]
+    assert "device_id" not in front["reading"]
     assert front["last_seen_in_poll"] is not None
     assert front["reading"]["moisture_pct"] == 42.0
     assert front["reading"]["read_at"] == READ_AT
@@ -210,6 +211,20 @@ async def test_diagnostics_redact_the_service_account_from_the_last_error(hass):
         "403 Access Denied: **REDACTED** cannot use **REDACTED** in **REDACTED**"
     )
     assert "key-project" not in str(diag)
+
+
+async def test_diagnostics_redact_probe_identifiers_from_the_last_error(hass):
+    entry = await _setup(hass)
+    with patch_client(
+        "fetch_latest",
+        side_effect=GeoDropsQueryError("Bad value AAA111 for device 1001 (10010)"),
+    ):
+        await entry.runtime_data.async_refresh()
+
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert diag["coordinator"]["last_exception"].endswith(
+        "Bad value **REDACTED** for device **REDACTED** (10010)"
+    )
 
 
 async def test_diagnostics_with_an_unparseable_stored_key(hass):
