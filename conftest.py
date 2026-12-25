@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 
-from tests.common import FakeGeoDropsClient
+from tests.common import FakeGeoDropsClient, fresh_reading, patch_client
 
 pytest_plugins = "pytest_homeassistant_custom_component"
 
@@ -54,3 +54,23 @@ def fake_geodrops_client():
         ),
     ):
         yield FakeGeoDropsClient
+
+
+@pytest.fixture
+def fetch():
+    """Answer every poll with a reading for each probe asked for.
+
+    `fetch.readings` overrides a probe's reading by GeoDrops device id; None
+    leaves it out of the answer. Each setup of the entry polls exactly once, so
+    `fetch.await_count` is how often it was set up: 1 when first loaded, 2
+    after one reload.
+    """
+    readings = {}
+
+    async def _fetch(ids, lookback_hours):
+        found = {i: readings.get(i, fresh_reading(i)) for i in ids}
+        return {i: r for i, r in found.items() if r is not None}
+
+    with patch_client("fetch_latest", side_effect=_fetch) as mock:
+        mock.readings = readings
+        yield mock

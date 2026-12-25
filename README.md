@@ -214,16 +214,32 @@ The config flow is two steps:
    up, you'll get an error instead of a silently-empty device. This lookup
    only validates the serial; it does not show a live reading preview.
 
-After the first probe is added, you can add more, remove existing ones, or
-tune polling/staleness settings at any time from the integration's
-**Configure** options (Settings → Devices & Services → GeoDrops →
-Configure). Adding another probe by serial works the same way as the initial
-setup.
+### Adding, renaming and removing probes
+
+Each probe has its own row on the integration's page (Settings → Devices &
+services → GeoDrops).
+
+- **Add a probe.** Choose **Add probe** and enter its serial and a name, as
+  in the initial setup.
+- **Rename a probe.** Open the probe's ⋮ menu and choose **Rename probe**.
+  Its device and entities take the new name. Entity ids, history, the area
+  and the Active switch stay as they are. A name you gave the device on its
+  own page still takes priority.
+- **Remove a probe.** Open the probe's ⋮ menu and choose **Delete**, or
+  choose **Delete** on the probe's device page. Its device, entities and
+  repairs are removed, and it is no longer polled.
+
+Each of these reloads the integration.
+
+If you are upgrading from a release that listed probes under **Configure**,
+there is nothing to do: on the first start each probe gets a row of its own
+and keeps its device, entities, entity ids, history and Active state.
 
 ### Advanced Options
 
-Configure → **Advanced Options** holds the polling and staleness settings.
-Saving them reloads the integration.
+**Configure** (Settings → Devices & services → GeoDrops → Configure) opens
+the Advanced Options: the polling and staleness settings. Saving them reloads
+the integration.
 
 | Option | Default | Allowed | What it does |
 | --- | --- | --- | --- |
@@ -270,6 +286,9 @@ it is off:
 To take a probe out of use completely, disable its device instead (device page →
 ⋮ → **Disable**). It is then left out of every poll and raises nothing. Enabling
 the device brings it back after a short delay.
+
+To remove a probe for good, with its device and entities, delete it: see
+[Adding, renaming and removing probes](#adding-renaming-and-removing-probes).
 
 ## Sensors
 
@@ -436,8 +455,8 @@ actions:
 The integration issues **one BigQuery query per poll**, covering the latest
 reading for *all* configured probes at once — it does not issue one query
 per device. The default poll interval is **20 minutes**, adjustable in the
-integration's options (Settings → Devices & Services → GeoDrops →
-Configure → Advanced Options), along with the lookback window
+integration's options (Settings → Devices & services → GeoDrops →
+Configure), along with the lookback window
 and staleness thresholds. Twice a day it also makes one query for the last
 14 days of every probe's battery voltage, for the
 [battery warning](#battery-warning). At this query pattern and a typical
@@ -472,6 +491,13 @@ handful of probes, usage stays well within BigQuery's free tier.
   reports again.
 - **Moisture reads `unknown` during a new probe's training period**, until
   GeoDrops has calibrated it.
+- **The move to one row per probe is one-way.** A release from before it
+  can't read probes stored this way: depending on your Home Assistant
+  version it either refuses to load ("Migration error") or loads with no
+  probes. Your probes, their devices, entities and history are kept either
+  way and return when you install the newer release again. Open repairs may
+  be raised afresh, including ones you had ignored. Don't add probes while on
+  the older release.
 
 ## Troubleshooting
 
@@ -570,4 +596,5 @@ project id and the probes' serials, device ids, names and areas removed. Attach 
    Home Assistant no longer holds the key, but the key itself stays valid
    until you delete it.
 
-To remove a single probe instead, use **Configure → Remove a probe**.
+To remove a single probe instead, open its ⋮ menu on the integration's page
+and choose **Delete**.

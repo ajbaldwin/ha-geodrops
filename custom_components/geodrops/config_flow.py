@@ -1,4 +1,4 @@
-"""Config and options flows for GeoDrops."""
+"""Config, probe subentry and options flows for GeoDrops."""
 
 from __future__ import annotations
 
@@ -19,10 +19,12 @@ from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlowWithReload,
+    ConfigSubentryData,
+    ConfigSubentryFlow,
+    OptionsFlow,
+    SubentryFlowResult,
 )
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     AreaSelector,
@@ -33,7 +35,6 @@ from homeassistant.helpers.selector import (
 )
 
 from . import const
-from .const import DeviceConfig
 from .coordinator import GeoDropsConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
@@ -154,18 +155,34 @@ def _device_schema() -> vol.Schema:
     )
 
 
-def _new_device(
-    user_input: dict[str, Any], serial: str, device_id: int
-) -> DeviceConfig:
-    """Build the stored config for a probe from the add-probe form."""
-    device: DeviceConfig = {
-        const.DEV_SERIAL: serial,
-        const.DEV_ID: device_id,
-        const.DEV_NAME: user_input[const.DEV_NAME],
-    }
+def _probe_name(user_input: dict[str, Any]) -> str:
+    """Return the probe name typed in, trimmed. Raises _FlowError if it is blank.
+
+    The name is the subentry's title and the device's name: without one the
+    probe's row has no title and its device is named after the integration.
+    """
+    name: str = user_input[const.DEV_NAME].strip()
+    if not name:
+        raise _FlowError("name_required", const.DEV_NAME)
+    return name
+
+
+def _check_new_serial(entry: GeoDropsConfigEntry, serial: str) -> None:
+    """Raise _FlowError if the entry already has a probe with this serial."""
+    if any(subentry.unique_id == serial for subentry in entry.subentries.values()):
+        raise _FlowError("duplicate_device")
+
+
+def _probe_data(user_input: dict[str, Any], device_id: int) -> dict[str, Any]:
+    """Build a probe subentry's data from the add-probe form.
+
+    The name and serial are not in it: they are the subentry's title and
+    unique id.
+    """
+    data: dict[str, Any] = {const.DEV_ID: device_id}
     if user_input.get(const.DEV_AREA):
-        device[const.DEV_AREA] = user_input[const.DEV_AREA]
-    return device
+        data[const.DEV_AREA] = user_input[const.DEV_AREA]
+    return data
 
 
 def _client(
@@ -246,7 +263,7 @@ async def _find_device_id(
 class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
     """Set up GeoDrops: a GCP project and key, then the first probe."""
 
-    VERSION = 1
+    VERSION = const.ENTRY_VERSION
     MINOR_VERSION = 3
 
     def __init__(self) -> None:
@@ -319,24 +336,29 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
         if user_input is not None:
             serial = user_input[const.DEV_SERIAL].strip().upper()
             try:
+                name = _probe_name(user_input)
                 # There is no lookback setting yet: the default window first.
                 device_id = await _find_device_id(
                     self.hass, self._project_id, self._credentials_json, serial
                 )
             except _FlowError as err:
-                errors["base"] = err.key
+                errors[err.field] = err.key
             else:
                 # Another flow may have added this project meanwhile.
                 self._abort_if_unique_id_configured()
+                probe: ConfigSubentryData = {
+                    "subentry_type": const.SUBENTRY_PROBE,
+                    "title": name,
+                    "unique_id": serial,
+                    "data": _probe_data(user_input, device_id),
+                }
                 return self.async_create_entry(
                     title="GeoDrops",
                     data={
                         const.CONF_PROJECT_ID: self._project_id,
                         const.CONF_CREDENTIALS_JSON: self._credentials_json,
                     },
-                    options={
-                        const.CONF_DEVICES: [_new_device(user_input, serial, device_id)]
-                    },
+                    subentries=[probe],
                 )
         return self.async_show_form(
             step_id="add_device", data_schema=_device_schema(), errors=errors
@@ -363,8 +385,10 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
             except _FlowError as err:
                 errors[err.field] = err.key
             else:
-                return self.async_update_reload_and_abort(
-                    entry, data_updates={const.CONF_CREDENTIALS_JSON: credentials_json}
+                return self._async_save_and_reload(
+                    entry,
+                    entry.unique_id,
+                    {const.CONF_CREDENTIALS_JSON: credentials_json},
                 )
         return self.async_show_form(
             step_id="reauth_confirm",
@@ -396,10 +420,10 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
             except _FlowError as err:
                 errors[err.field] = err.key
             else:
-                return self.async_update_reload_and_abort(
+                return self._async_save_and_reload(
                     entry,
-                    unique_id=project_id,
-                    data_updates={
+                    project_id,
+                    {
                         const.CONF_PROJECT_ID: project_id,
                         const.CONF_CREDENTIALS_JSON: credentials_json,
                     },
@@ -419,6 +443,42 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
             errors=errors,
         )
 
+    @callback
+    def _async_save_and_reload(
+        self,
+        entry: GeoDropsConfigEntry,
+        unique_id: str | None,
+        data_updates: dict[str, str],
+    ) -> ConfigFlowResult:
+        """Store a checked key and project, and reload the entry exactly once.
+
+        A loaded entry has an update listener, which reloads it when it
+        changes; Home Assistant's update-and-reload helper would then reload a
+        second time, and may not be used next to a listener. The listener
+        isn't told when nothing changed, and the entry must still reload then:
+        polling stops when Google rejects the key, and the same key can work
+        again, once its service account is re-enabled. An entry that failed to
+        set up has no listener, so the helper reloads that one.
+        """
+        if not entry.update_listeners:
+            return self.async_update_reload_and_abort(
+                entry, unique_id=unique_id, data_updates=data_updates
+            )
+        # From the data alone: the listener doesn't reload for a unique id.
+        if entry.data == entry.data | data_updates:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_update_and_abort(
+            entry, unique_id=unique_id, data_updates=data_updates
+        )
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: GeoDropsConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Return the subentry flows: each probe is a subentry."""
+        return {const.SUBENTRY_PROBE: ProbeSubentryFlow}
+
     @staticmethod
     @callback
     def async_get_options_flow(
@@ -428,87 +488,84 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
         return GeoDropsOptionsFlow()
 
 
-class GeoDropsOptionsFlow(OptionsFlowWithReload):
-    """Add or remove probes, and change the Advanced Options."""
+class ProbeSubentryFlow(ConfigSubentryFlow):
+    """Add a probe, or rename one.
 
-    def _devices(self) -> list[DeviceConfig]:
-        """Return a copy of the configured probes."""
-        devices: list[DeviceConfig] = self.config_entry.options.get(
-            const.CONF_DEVICES, []
+    Neither step reloads the entry: its update listener does. Both wait for
+    an entry that is still to be migrated: its probes are in the options,
+    which the next start migrates from, so a change made here would be lost
+    or would take the place of a probe's stored name and Active flag.
+    """
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Add a probe by serial."""
+        entry = self._get_entry()
+        if entry.version < const.ENTRY_VERSION:
+            return self.async_abort(reason="not_migrated")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            serial = user_input[const.DEV_SERIAL].strip().upper()
+            try:
+                name = _probe_name(user_input)
+                # Before the lookup: a duplicate needs no query.
+                _check_new_serial(entry, serial)
+                device_id = await _find_device_id(
+                    self.hass,
+                    entry.data[const.CONF_PROJECT_ID],
+                    entry.data[const.CONF_CREDENTIALS_JSON],
+                    serial,
+                    entry.options.get(
+                        const.CONF_LOOKBACK_HOURS, const.DEFAULT_LOOKBACK_HOURS
+                    ),
+                )
+            except _FlowError as err:
+                errors[err.field] = err.key
+            else:
+                return self.async_create_entry(
+                    title=name,
+                    data=_probe_data(user_input, device_id),
+                    unique_id=serial,
+                )
+        return self.async_show_form(
+            step_id="user", data_schema=_device_schema(), errors=errors
         )
-        return list(devices)
 
-    def _save(self, options: dict[str, Any]) -> ConfigFlowResult:
-        """Save the options; the entry then reloads."""
-        return self.async_create_entry(title="", data=options)
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Rename a probe: its name is the subentry's title."""
+        entry = self._get_entry()
+        if entry.version < const.ENTRY_VERSION:
+            return self.async_abort(reason="not_migrated")
+        errors: dict[str, str] = {}
+        subentry = self._get_reconfigure_subentry()
+        if user_input is not None:
+            try:
+                name = _probe_name(user_input)
+            except _FlowError as err:
+                errors[err.field] = err.key
+            else:
+                return self.async_update_and_abort(entry, subentry, title=name)
+        schema = vol.Schema({vol.Required(const.DEV_NAME, default=subentry.title): str})
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=schema, errors=errors
+        )
+
+
+class GeoDropsOptionsFlow(OptionsFlow):
+    """Change the Advanced Options.
+
+    Not an OptionsFlowWithReload, which may not be used next to an update
+    listener: the entry's listener reloads it when the options change.
+    """
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Show the options menu."""
-        return self.async_show_menu(
-            step_id="init",
-            menu_options=["add_device", "remove_device", "settings"],
-        )
-
-    async def async_step_add_device(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Add a probe by serial."""
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            serial = user_input[const.DEV_SERIAL].strip().upper()
-            devices = self._devices()
-            if any(d[const.DEV_SERIAL] == serial for d in devices):
-                errors["base"] = "duplicate_device"
-            else:
-                data = self.config_entry.data
-                try:
-                    device_id = await _find_device_id(
-                        self.hass,
-                        data[const.CONF_PROJECT_ID],
-                        data[const.CONF_CREDENTIALS_JSON],
-                        serial,
-                        self.config_entry.options.get(
-                            const.CONF_LOOKBACK_HOURS, const.DEFAULT_LOOKBACK_HOURS
-                        ),
-                    )
-                except _FlowError as err:
-                    errors["base"] = err.key
-                else:
-                    devices.append(_new_device(user_input, serial, device_id))
-                    return self._save(
-                        {**self.config_entry.options, const.CONF_DEVICES: devices}
-                    )
-        return self.async_show_form(
-            step_id="add_device", data_schema=_device_schema(), errors=errors
-        )
-
-    async def async_step_remove_device(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Remove a probe and its device."""
-        devices = self._devices()
-        if not devices:
-            return self.async_abort(reason="no_devices")
-        if user_input is not None:
-            serial = user_input["device"]
-            remaining = [d for d in devices if d[const.DEV_SERIAL] != serial]
-            registry = dr.async_get(self.hass)
-            # async_get_device is deprecated; scope the lookup to this entry instead.
-            for device in dr.async_entries_for_config_entry(
-                registry, self.config_entry.entry_id
-            ):
-                if (const.DOMAIN, serial) in device.identifiers:
-                    registry.async_remove_device(device.id)
-            options = {**self.config_entry.options, const.CONF_DEVICES: remaining}
-            return self._save(options)
-        choices = {
-            d[const.DEV_SERIAL]: f"{d[const.DEV_NAME]} ({d[const.DEV_SERIAL]})"
-            for d in devices
-        }
-        schema = vol.Schema({vol.Required("device"): vol.In(choices)})
-        return self.async_show_form(step_id="remove_device", data_schema=schema)
+        """Open Advanced Options, the only thing there is to configure here."""
+        return await self.async_step_settings()
 
     async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
@@ -525,7 +582,9 @@ class GeoDropsOptionsFlow(OptionsFlowWithReload):
                 # Sensors would go unavailable between every pair of polls.
                 errors[const.CONF_EXPIRE_MINUTES] = "expire_below_interval"
             if not errors:
-                return self._save({**self.config_entry.options, **user_input})
+                return self.async_create_entry(
+                    title="", data={**self.config_entry.options, **user_input}
+                )
         values: Mapping[str, Any] = user_input or self.config_entry.options
         schema = vol.Schema(
             {

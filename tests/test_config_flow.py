@@ -6,11 +6,17 @@ from aiogeodrops import (
     GeoDropsQueryError,
 )
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.geodrops import const
 from homeassistant import config_entries, data_entry_flow
-from tests.common import FakeGeoDropsClient, patch_client, patch_client_init
+from tests.common import (
+    FakeGeoDropsClient,
+    load_strings,
+    patch_client,
+    patch_client_init,
+    probe_entry,
+    serials,
+)
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -84,9 +90,17 @@ async def test_full_flow_creates_entry(hass):
         result = await _submit_probe(hass, result["flow_id"], serial="aaa111 ")
     assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
     lookup.assert_awaited_once_with("AAA111", const.DEFAULT_LOOKBACK_HOURS)
-    devices = result["options"][const.CONF_DEVICES]
-    assert devices[0][const.DEV_SERIAL] == "AAA111"  # normalized
-    assert devices[0][const.DEV_ID] == 1001
+    # Subentries spec criterion 4: the entry is created with its first probe
+    # as a subentry, named by its title and identified by its (normalized)
+    # serial.
+    entry = result["result"]
+    (probe,) = entry.subentries.values()
+    assert probe.subentry_type == "probe"
+    assert probe.title == "Front"
+    assert probe.unique_id == "AAA111"
+    assert dict(probe.data) == {const.DEV_ID: 1001}
+    assert const.CONF_DEVICES not in entry.options
+    assert (entry.version, entry.minor_version) == (2, 3)
     assert FakeGeoDropsClient.created[0] == (
         "your-gcp-project-id",
         '{"type":"service_account"}',
@@ -113,15 +127,9 @@ async def test_unknown_serial_shows_error(hass):
 
 
 def _existing_entry(hass, project="p", key='{"type":"old"}'):
-    entry = MockConfigEntry(
-        domain=const.DOMAIN,
-        unique_id=project,
-        data={const.CONF_PROJECT_ID: project, const.CONF_CREDENTIALS_JSON: key},
-        options={
-            const.CONF_DEVICES: [
-                {"serial": "AAA111", "device_id": 1001, "name": "Front"}
-            ]
-        },
+    """Add an entry with one probe and one changed setting."""
+    entry = probe_entry(
+        project=project, key=key, options={const.CONF_LOOKBACK_HOURS: 24}
     )
     entry.add_to_hass(hass)
     return entry
@@ -158,7 +166,7 @@ async def test_reauth_replaces_key_and_keeps_probes(hass):
     assert result["reason"] == "reauth_successful"
     assert entry.data[const.CONF_CREDENTIALS_JSON] == '{"type":"new"}'
     assert entry.data[const.CONF_PROJECT_ID] == "p"
-    assert len(entry.options[const.CONF_DEVICES]) == 1
+    assert serials(entry) == ["AAA111"]
 
 
 async def test_reauth_with_another_rejected_key_shows_error(hass):
@@ -198,7 +206,7 @@ async def test_reconfigure_blank_key_keeps_stored_key(hass):
         const.CONF_CREDENTIALS_JSON: '{"type":"old"}',
     }
     assert entry.unique_id == "new-project"
-    assert len(entry.options[const.CONF_DEVICES]) == 1
+    assert serials(entry) == ["AAA111"]
 
 
 async def test_reconfigure_rotates_key(hass):
@@ -289,9 +297,8 @@ async def test_probe_area_is_saved(hass):
         result = await _submit_probe(
             hass, result["flow_id"], **{const.DEV_AREA: "garden"}
         )
-    assert result["options"][const.CONF_DEVICES] == [
-        {"serial": "AAA111", "device_id": 1001, "name": "Front", "area_id": "garden"}
-    ]
+    (probe,) = result["result"].subentries.values()
+    assert dict(probe.data) == {const.DEV_ID: 1001, const.DEV_AREA: "garden"}
 
 
 @pytest.mark.parametrize(
@@ -321,3 +328,32 @@ async def test_unexpected_lookup_error_is_logged_without_the_serial(hass, caplog
     (logged,) = [r for r in caplog.records if r.levelname == "ERROR"]
     assert "looking up" in logged.getMessage()
     assert "ZQX987" not in logged.getMessage()
+
+
+async def test_first_probe_name_is_trimmed(hass):
+    result = await _at_add_device(hass)
+    with _known_probe():
+        result = await _submit_probe(
+            hass, result["flow_id"], **{const.DEV_NAME: "  Front "}
+        )
+    assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    (probe,) = result["result"].subentries.values()
+    assert probe.title == "Front"
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+async def test_first_probe_rejects_a_blank_name_without_a_query(hass, blank):
+    # A probe without a name would be a row with no title, and its device
+    # would be named after the integration.
+    result = await _at_add_device(hass)
+    with _known_probe() as lookup:
+        result = await _submit_probe(hass, result["flow_id"], **{const.DEV_NAME: blank})
+    assert result["type"] == data_entry_flow.FlowResultType.FORM
+    assert result["step_id"] == "add_device"
+    assert result["errors"] == {const.DEV_NAME: "name_required"}
+    lookup.assert_not_awaited()
+    assert load_strings()["config"]["error"]["name_required"]
+
+    with _known_probe():
+        result = await _submit_probe(hass, result["flow_id"])
+    assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY

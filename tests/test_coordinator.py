@@ -3,7 +3,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 from aiogeodrops import DeviceReading, GeoDropsAuthError, GeoDropsQueryError
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.geodrops import const
 from custom_components.geodrops.coordinator import (
@@ -14,7 +13,16 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
-from tests.common import add_probe_devices, probe_issue_id, restart_issue_registry
+from tests.common import (
+    BACK,
+    FRONT,
+    add_probe_devices,
+    mock_subentries,
+    probe_entry,
+    probe_issue_id,
+    restart_issue_registry,
+    subentry_of,
+)
 
 
 def _client(fetch):
@@ -48,11 +56,8 @@ def _reading(device_id, pct):
 
 async def test_coordinator_fetches_and_maps(hass, monkeypatch):
     entry = MagicMock()
-    entry.options = {
-        const.CONF_DEVICES: [{"serial": "AAA111", "device_id": 1001, "name": "Front"}],
-        const.CONF_SCAN_INTERVAL: 20,
-        const.CONF_LOOKBACK_HOURS: 12,
-    }
+    entry.subentries = mock_subentries(FRONT)
+    entry.options = {const.CONF_SCAN_INTERVAL: 20, const.CONF_LOOKBACK_HOURS: 12}
     client = _client(lambda ids, lb: {1001: _reading(1001, 42.0)})
     coord = GeoDropsCoordinator(hass, entry, client)
     assert coord.reading_time(1001) is None
@@ -65,11 +70,8 @@ async def test_coordinator_fetches_and_maps(hass, monkeypatch):
 async def test_coordinator_does_not_stamp_success_on_failure(hass, monkeypatch):
     entry = MagicMock()
     entry.data = {const.CONF_PROJECT_ID: "p", const.CONF_CREDENTIALS_JSON: "{}"}
-    entry.options = {
-        const.CONF_DEVICES: [{"serial": "AAA111", "device_id": 1001, "name": "Front"}],
-        const.CONF_SCAN_INTERVAL: 20,
-        const.CONF_LOOKBACK_HOURS: 12,
-    }
+    entry.subentries = mock_subentries(FRONT)
+    entry.options = {const.CONF_SCAN_INTERVAL: 20, const.CONF_LOOKBACK_HOURS: 12}
 
     def _raise(ids, lb):
         raise GeoDropsQueryError("boom")
@@ -84,9 +86,8 @@ async def test_coordinator_does_not_stamp_success_on_failure(hass, monkeypatch):
 async def test_coordinator_raises_auth_failed_when_key_rejected(hass, monkeypatch):
     entry = MagicMock()
     entry.data = {const.CONF_PROJECT_ID: "p", const.CONF_CREDENTIALS_JSON: "{}"}
-    entry.options = {
-        const.CONF_DEVICES: [{"serial": "AAA111", "device_id": 1001, "name": "Front"}]
-    }
+    entry.subentries = mock_subentries(FRONT)
+    entry.options = {}
 
     def _raise(ids, lb):
         raise GeoDropsAuthError("invalid_grant")
@@ -100,12 +101,8 @@ async def test_coordinator_raises_auth_failed_when_key_rejected(hass, monkeypatc
 
 def _two_device_entry():
     entry = MagicMock()
-    entry.options = {
-        const.CONF_DEVICES: [
-            {"serial": "AAA111", "device_id": 1001, "name": "Front"},
-            {"serial": "BBB222", "device_id": 1002, "name": "Back"},
-        ]
-    }
+    entry.subentries = mock_subentries(FRONT, BACK)
+    entry.options = {}
     return entry
 
 
@@ -143,9 +140,7 @@ async def test_removed_device_is_dropped(hass, monkeypatch):
     entry = _two_device_entry()
     coord = GeoDropsCoordinator(hass, entry, client)
     coord.data = await coord._async_update_data()
-    entry.options = {
-        const.CONF_DEVICES: [{"serial": "BBB222", "device_id": 1002, "name": "Back"}]
-    }
+    entry.subentries = mock_subentries(BACK)
     coord.data = await coord._async_update_data()
     assert coord.reading(1001) is None
     assert coord.reading_time(1001) is None
@@ -157,7 +152,8 @@ async def test_no_probes_skips_the_query(hass, monkeypatch):
 
     client = _client(_fail)
     entry = MagicMock()
-    entry.options = {const.CONF_DEVICES: []}
+    entry.subentries = {}
+    entry.options = {}
     coord = GeoDropsCoordinator(hass, entry, client)
     assert await coord._async_update_data() == {}
 
@@ -243,16 +239,13 @@ def _offline_entry(hass, *serials, **options):
     """The entry "e1" with these probes, each with its Home Assistant device."""
     if (entry := hass.config_entries.async_get_entry("e1")) is not None:
         return entry
-    entry = MockConfigEntry(
-        domain=const.DOMAIN,
+    entry = probe_entry(
+        *(
+            {"serial": s, "device_id": 1001 + i, "name": f"Probe {i}"}
+            for i, s in enumerate(serials)
+        ),
         entry_id="e1",
-        options={
-            const.CONF_DEVICES: [
-                {"serial": s, "device_id": 1001 + i, "name": f"Probe {i}"}
-                for i, s in enumerate(serials)
-            ],
-            **options,
-        },
+        options=options,
     )
     entry.add_to_hass(hass)
     add_probe_devices(hass, entry)
@@ -427,14 +420,8 @@ async def test_data_delayed_repair_survives_a_restart_without_rows(hass, monkeyp
 async def test_probe_without_a_device_raises_no_repair(hass, monkeypatch):
     # Spec edge case: at the first poll after a probe is added it has no Home
     # Assistant device yet, so there is no id to raise a repair under.
-    entry = MockConfigEntry(
-        domain=const.DOMAIN,
-        entry_id="e1",
-        options={
-            const.CONF_DEVICES: [
-                {"serial": "AAA111", "device_id": 1001, "name": "Probe 0"}
-            ]
-        },
+    entry = probe_entry(
+        {"serial": "AAA111", "device_id": 1001, "name": "Probe 0"}, entry_id="e1"
     )
     entry.add_to_hass(hass)
     coord = GeoDropsCoordinator(hass, entry, MagicMock())
@@ -459,8 +446,9 @@ async def test_removed_probe_takes_its_offline_repair_with_it(hass, monkeypatch)
         {1001: _aged_reading(1001, 30), 1002: _aged_reading(1002, 1)},
     )
     assert _offline_issues(hass) == [_offline_id(hass, "AAA111")]
-    hass.config_entries.async_update_entry(
-        entry, options={const.CONF_DEVICES: entry.options[const.CONF_DEVICES][1:]}
+    # Deleting the probe's subentry removes its device too.
+    hass.config_entries.async_remove_subentry(
+        entry, subentry_of(entry, "AAA111").subentry_id
     )
     await _poll(coord, monkeypatch, {1002: _aged_reading(1002, 1)})
     assert _offline_issues(hass) == []

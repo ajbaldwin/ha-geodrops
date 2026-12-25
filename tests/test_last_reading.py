@@ -5,7 +5,6 @@ from datetime import timedelta
 from aiogeodrops import DeviceReading
 from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
     async_fire_time_changed,
     mock_restore_cache_with_extra_data,
 )
@@ -15,7 +14,7 @@ from homeassistant.components.sensor import SensorExtraStoredData
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
-from tests.common import patch_client
+from tests.common import patch_client, probe_entry
 
 LAST = "sensor.front_last_reading"
 MOISTURE = "sensor.front_dominant_moisture"
@@ -44,16 +43,7 @@ def _reading(read_at):
 
 
 async def _setup(hass: HomeAssistant, data: dict[int, DeviceReading]) -> None:
-    entry = MockConfigEntry(
-        domain=const.DOMAIN,
-        unique_id="p",
-        data={const.CONF_PROJECT_ID: "p", const.CONF_CREDENTIALS_JSON: '{"type":"x"}'},
-        options={
-            const.CONF_DEVICES: [
-                {"serial": "AAA111", "device_id": 1001, "name": "Front"}
-            ]
-        },
-    )
+    entry = probe_entry()
     entry.add_to_hass(hass)
     with patch_client("fetch_latest", return_value=data):
         assert await hass.config_entries.async_setup(entry.entry_id)

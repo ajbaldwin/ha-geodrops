@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import logging
+from typing import Any, cast
 
 from aiogeodrops import (
     DeviceReading,
@@ -52,6 +53,45 @@ BATTERY_REFRESH = timedelta(hours=12)
 BATTERY_RETRY = timedelta(hours=1)
 
 type GeoDropsConfigEntry = ConfigEntry[GeoDropsCoordinator]
+
+
+def probes(entry: GeoDropsConfigEntry) -> dict[str, DeviceConfig]:
+    """Return the entry's probes as stored now, by subentry id.
+
+    A probe's name is its subentry's title and its serial the unique id; the
+    rest is the subentry's data.
+    """
+    return {
+        subentry_id: cast(
+            "DeviceConfig",
+            {
+                **subentry.data,
+                const.DEV_SERIAL: subentry.unique_id,
+                const.DEV_NAME: subentry.title,
+            },
+        )
+        for subentry_id, subentry in entry.subentries.items()
+    }
+
+
+def reload_key(entry: GeoDropsConfigEntry) -> tuple[Any, ...]:
+    """Return everything stored in the entry that takes a reload to apply.
+
+    That is all of it but the probes' Active flags, which the Active switch
+    changes while the entry stays loaded.
+    """
+    return (
+        dict(entry.data),
+        dict(entry.options),
+        {
+            subentry_id: (
+                subentry.title,
+                subentry.unique_id,
+                {k: v for k, v in subentry.data.items() if k != const.DEV_ACTIVE},
+            )
+            for subentry_id, subentry in entry.subentries.items()
+        },
+    )
 
 
 def device_active(device: DeviceConfig) -> bool:
@@ -177,17 +217,46 @@ def migrate_issue_ids(hass: HomeAssistant, entry: GeoDropsConfigEntry) -> None:
             ir.async_delete_issue(hass, const.DOMAIN, old_id)
 
 
-def delete_entry_issues(hass: HomeAssistant, entry_id: str) -> None:
-    """Remove every repair issue the entry raised."""
-    ir.async_delete_issue(hass, const.DOMAIN, access_denied_issue_id(entry_id))
-    ir.async_delete_issue(hass, const.DOMAIN, data_delayed_issue_id(entry_id))
-    prefixes = (
+def _all_probe_issue_prefixes(entry_id: str) -> tuple[str, ...]:
+    """Return the id prefixes of every kind of per-probe repair issue."""
+    return (
         *probe_issue_prefixes(entry_id),
         offline_issue_id(entry_id, ""),
         battery_issue_id(entry_id, ""),
     )
+
+
+def delete_entry_issues(hass: HomeAssistant, entry_id: str) -> None:
+    """Remove every repair issue the entry raised."""
+    ir.async_delete_issue(hass, const.DOMAIN, access_denied_issue_id(entry_id))
+    ir.async_delete_issue(hass, const.DOMAIN, data_delayed_issue_id(entry_id))
+    prefixes = _all_probe_issue_prefixes(entry_id)
     for domain, issue_id in list(ir.async_get(hass).issues):
         if domain == const.DOMAIN and issue_id.startswith(prefixes):
+            ir.async_delete_issue(hass, const.DOMAIN, issue_id)
+
+
+def delete_removed_probe_issues(
+    hass: HomeAssistant, entry: GeoDropsConfigEntry
+) -> None:
+    """Remove the repairs of probes the entry no longer has.
+
+    A poll does this too, but the poll after a probe is deleted can fail.
+    """
+    entry_id = entry.entry_id
+    serials = {device[const.DEV_SERIAL] for device in probes(entry).values()}
+    kept = tuple(
+        f"_{entry_id}_{key}"
+        for serial, key in probe_keys(hass, entry_id).items()
+        if serial in serials
+    )
+    prefixes = _all_probe_issue_prefixes(entry_id)
+    for domain, issue_id in list(ir.async_get(hass).issues):
+        if (
+            domain == const.DOMAIN
+            and issue_id.startswith(prefixes)
+            and not issue_id.endswith(kept)
+        ):
             ir.async_delete_issue(hass, const.DOMAIN, issue_id)
 
 
@@ -229,11 +298,8 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
 
     @property
     def devices(self) -> list[DeviceConfig]:
-        """The probes configured in the entry's options."""
-        devices: list[DeviceConfig] = self.config_entry.options.get(
-            const.CONF_DEVICES, []
-        )
-        return devices
+        """The entry's probes, read from its subentries each time."""
+        return list(probes(self.config_entry).values())
 
     @property
     def enabled_devices(self) -> list[DeviceConfig]:
@@ -255,7 +321,7 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
         return [d[const.DEV_ID] for d in self.enabled_devices]
 
     def is_active(self, serial: str) -> bool:
-        """Return whether the probe is in service, per the entry's current options."""
+        """Return whether the probe is in service, per its subentry as stored now."""
         return any(
             device_active(d) for d in self.devices if d[const.DEV_SERIAL] == serial
         )
@@ -264,22 +330,20 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
     def set_active(self, serial: str, active: bool) -> None:
         """Take a probe out of service, or put it back, without a reload.
 
-        The flag is stored in the options (absent means active, so they look as
-        they did before), then the repairs are re-synced and the entities told
-        at once rather than at the next poll.
+        The flag is stored in the probe's subentry (absent means active), then
+        the repairs are re-synced and the entities told at once rather than at
+        the next poll. The entry's update listener sees only this flag change
+        and leaves the entry loaded.
         """
         entry = self.config_entry
-        devices: list[DeviceConfig] = []
-        for device in self.devices:
-            if device[const.DEV_SERIAL] == serial:
-                device = device.copy()
-                device.pop(const.DEV_ACTIVE, None)
+        for subentry in entry.subentries.values():
+            if subentry.unique_id == serial:
+                data = {k: v for k, v in subentry.data.items() if k != const.DEV_ACTIVE}
                 if not active:
-                    device[const.DEV_ACTIVE] = False
-            devices.append(device)
-        self.hass.config_entries.async_update_entry(
-            entry, options={**entry.options, const.CONF_DEVICES: devices}
-        )
+                    data[const.DEV_ACTIVE] = False
+                self.hass.config_entries.async_update_subentry(
+                    entry, subentry, data=data
+                )
         self.sync_issues()
         self.async_update_listeners()
 
@@ -517,7 +581,7 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
                     )
                 elif needed is False:
                     ir.async_delete_issue(self.hass, const.DOMAIN, issue_id)
-        # Probes removed from the options, or out of service, take their issues
+        # Probes that were deleted, or are out of service, take their issues
         # with them.
         prefixes = probe_issue_prefixes(entry_id)
         for domain, issue_id in list(ir.async_get(self.hass).issues):

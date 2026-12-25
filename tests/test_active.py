@@ -17,7 +17,15 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.util import dt as dt_util
-from tests.common import FakeGeoDropsClient, patch_client, probe_issue_id
+from tests.common import (
+    BACK,
+    FRONT,
+    FakeGeoDropsClient,
+    patch_client,
+    probe_entry,
+    probe_issue_id,
+    subentry_of,
+)
 
 SWITCH = "switch.front_active"
 
@@ -53,23 +61,18 @@ def _max_moisture(device_id=1001):
 
 
 def _entry(hass: HomeAssistant, *devices) -> MockConfigEntry:
-    devices = devices or ({"serial": "AAA111", "device_id": 1001, "name": "Front"},)
-    entry = MockConfigEntry(
-        domain=const.DOMAIN,
-        unique_id="p",
-        data={const.CONF_PROJECT_ID: "p", const.CONF_CREDENTIALS_JSON: '{"type":"x"}'},
-        options={const.CONF_DEVICES: [dict(d) for d in devices]},
-    )
+    entry = probe_entry(*devices)
     entry.add_to_hass(hass)
     return entry
 
 
 def _two_probes(hass):
-    return _entry(
-        hass,
-        {"serial": "AAA111", "device_id": 1001, "name": "Front"},
-        {"serial": "BBB222", "device_id": 1002, "name": "Back"},
-    )
+    return _entry(hass, FRONT, BACK)
+
+
+def _stored_active(entry, serial="AAA111"):
+    """Return the Active flag as the probe's subentry stores it (absent: active)."""
+    return subentry_of(entry, serial).data.get(const.DEV_ACTIVE, True)
 
 
 async def _setup(hass, entry, readings):
@@ -120,11 +123,13 @@ async def test_each_probe_has_an_active_switch_that_starts_on(hass):
 
 
 async def test_turning_the_switch_off_is_stored_without_a_reload(hass):
+    # Subentries spec criterion 7: the flag lives in the probe's subentry, and
+    # changing it doesn't reload the integration.
     entry = _entry(hass)
     await _setup(hass, entry, {1001: _reading()})
     await _switch(hass, "turn_off")
     assert _state(hass, SWITCH) == "off"
-    assert entry.options[const.CONF_DEVICES][0][const.DEV_ACTIVE] is False
+    assert _stored_active(entry) is False
     assert entry.state is ConfigEntryState.LOADED
     assert len(FakeGeoDropsClient.created) == 1  # not reloaded
 
@@ -153,7 +158,11 @@ async def test_turning_the_switch_back_on_restores_the_probe(hass):
     await _switch(hass, "turn_off")
     await _switch(hass, "turn_on")
     assert _state(hass, SWITCH) == "on"
-    assert entry.options[const.CONF_DEVICES][0].get(const.DEV_ACTIVE, True) is True
+    assert _stored_active(entry) is True
+    # Stored as before the switch was ever used: no flag at all.
+    assert const.DEV_ACTIVE not in subentry_of(entry, "AAA111").data
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(FakeGeoDropsClient.created) == 1  # not reloaded
     assert _state(hass, "sensor.front_dominant_moisture") == "42.0"
 
 
@@ -226,9 +235,7 @@ async def test_inactive_probe_raises_no_offline_repair(hass):
 
 async def test_every_probe_inactive_and_silent_raises_nothing(hass):
     # The winter case: every probe pulled from the ground.
-    entry = _two_probes(hass)
-    for device in entry.options[const.CONF_DEVICES]:
-        device[const.DEV_ACTIVE] = False
+    entry = _entry(hass, {**FRONT, "active": False}, {**BACK, "active": False})
     await _setup(hass, entry, {1001: _reading(1001, 30), 1002: _reading(1002, 30)})
     assert _issues(hass) == []
 
@@ -238,8 +245,8 @@ async def test_inactive_probe_reporting_counts_as_data_arriving(hass):
     # so the silent active probes get their own repairs, not "data delayed".
     entry = _entry(
         hass,
-        {"serial": "AAA111", "device_id": 1001, "name": "Front"},
-        {"serial": "BBB222", "device_id": 1002, "name": "Back"},
+        FRONT,
+        BACK,
         {"serial": "CCC333", "device_id": 1003, "name": "Side", "active": False},
     )
     await _setup(
@@ -256,19 +263,13 @@ async def test_inactive_probe_reporting_counts_as_data_arriving(hass):
 
 
 async def test_data_delayed_needs_two_active_probes(hass):
-    entry = _entry(
-        hass,
-        {"serial": "AAA111", "device_id": 1001, "name": "Front"},
-        {"serial": "BBB222", "device_id": 1002, "name": "Back", "active": False},
-    )
+    entry = _entry(hass, FRONT, {**BACK, "active": False})
     await _setup(hass, entry, {1001: _reading(1001, 30), 1002: _reading(1002, 30)})
     assert _issues(hass) == [probe_issue_id(hass, entry, "probe_offline", "AAA111")]
 
 
 async def test_inactive_probe_logs_no_staleness_warning(hass, caplog):
-    entry = _entry(
-        hass, {"serial": "AAA111", "device_id": 1001, "name": "Front", "active": False}
-    )
+    entry = _entry(hass, {**FRONT, "active": False})
     await _setup(hass, entry, {1001: _reading(hours_old=13)})
     assert not any("has not reported" in r.getMessage() for r in caplog.records)
 

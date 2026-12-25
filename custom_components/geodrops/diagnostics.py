@@ -22,6 +22,8 @@ TO_REDACT = {const.CONF_CREDENTIALS_JSON, const.CONF_PROJECT_ID}
 # GeoDrops' table is public, so a serial or device id is enough to read a
 # probe's data; names and areas describe the user's home.
 TO_REDACT_PROBE = {const.DEV_AREA, const.DEV_ID, const.DEV_NAME, const.DEV_SERIAL}
+# In a subentry the name is the title and the serial the unique id.
+TO_REDACT_SUBENTRY = {*TO_REDACT_PROBE, "title", "unique_id"}
 
 
 def _redact_probes(text: str, devices: Iterable[DeviceConfig]) -> str:
@@ -56,7 +58,7 @@ async def async_get_config_entry_diagnostics(
             coordinator.devices,
         )
     probes: dict[str, dict[str, Any]] = {}
-    # Labelled by position, which matches the order of the redacted options.
+    # Labelled by position, which matches the order of the redacted subentries.
     for number, device in enumerate(coordinator.devices, start=1):
         device_id = device[const.DEV_ID]
         reading = coordinator.reading(device_id)
@@ -77,7 +79,21 @@ async def async_get_config_entry_diagnostics(
     return {
         "entry": {
             "data": async_redact_data(entry.data, TO_REDACT),
+            # An older release, loaded against this entry, could have put
+            # probes back in the options.
             "options": async_redact_data(entry.options, TO_REDACT_PROBE),
+            "subentries": [
+                async_redact_data(
+                    {
+                        "subentry_type": subentry.subentry_type,
+                        "title": subentry.title,
+                        "unique_id": subentry.unique_id,
+                        "data": dict(subentry.data),
+                    },
+                    TO_REDACT_SUBENTRY,
+                )
+                for subentry in entry.subentries.values()
+            ],
         },
         "coordinator": {
             "last_update_success": coordinator.last_update_success,

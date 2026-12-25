@@ -21,7 +21,12 @@ from custom_components.geodrops import const
 from homeassistant import data_entry_flow
 from homeassistant.helpers.selector import FileSelector
 from homeassistant.setup import async_setup_component
-from tests.common import FakeGeoDropsClient, patch_client, patch_client_init
+from tests.common import (
+    FakeGeoDropsClient,
+    patch_client,
+    patch_client_init,
+    probes_and_settings,
+)
 from tests.test_config_flow import _existing_entry, _known_probe, _start, _submit_probe
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
@@ -112,7 +117,7 @@ def _assert_error(result, step, errors):
 
 def _snapshot(entry):
     """Return what a failed or aborted flow must leave alone."""
-    return (dict(entry.data), entry.unique_id, dict(entry.options))
+    return (dict(entry.data), entry.unique_id, probes_and_settings(entry))
 
 
 def _suggested(result, field):
@@ -403,7 +408,7 @@ async def test_credential_forms_and_their_strings(hass, step, fields):
 async def test_reauth_with_uploaded_key(hass, upload, upload_dir):
     # Spec criteria 7, 11, 12
     entry = _existing_entry(hass, project="p")
-    options = dict(entry.options)
+    kept = probes_and_settings(entry)
     key = _key("another-project")  # the entry's project is kept all the same
     file_id = await upload(key)
 
@@ -416,7 +421,7 @@ async def test_reauth_with_uploaded_key(hass, upload, upload_dir):
     assert FakeGeoDropsClient.created == [("p", key)]
     assert entry.data == {PROJECT: "p", KEY_JSON: key}
     assert entry.unique_id == "p"
-    assert entry.options == options  # probes and settings
+    assert probes_and_settings(entry) == kept
     assert _held(upload_dir) == []
 
 
@@ -498,7 +503,7 @@ async def test_reconfigure_with_nothing_filled_in_changes_nothing(hass):
 async def test_reconfigure_new_key_moves_to_that_keys_project(hass):
     # Spec criteria 8, 10: a blank project id means the new key's project
     entry = _existing_entry(hass, project="old-project", key=_key("old-project"))
-    options = dict(entry.options)
+    kept = probes_and_settings(entry)
     key = _key("new-project")
 
     result = await entry.start_reconfigure_flow(hass)
@@ -507,7 +512,7 @@ async def test_reconfigure_new_key_moves_to_that_keys_project(hass):
     assert result["reason"] == "reconfigure_successful"
     assert entry.data == {PROJECT: "new-project", KEY_JSON: key}
     assert entry.unique_id == "new-project"
-    assert entry.options == options  # probes and settings
+    assert probes_and_settings(entry) == kept
 
 
 async def test_reconfigure_with_uploaded_key(hass, upload, upload_dir):

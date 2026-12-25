@@ -31,7 +31,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
 from .const import DeviceConfig
-from .coordinator import GeoDropsConfigEntry, GeoDropsCoordinator
+from .coordinator import GeoDropsConfigEntry, GeoDropsCoordinator, probes
 from .entity import GeoDropsEntity
 from .transform import (
     MOISTURE_STATE_OPTIONS,
@@ -424,7 +424,7 @@ async def async_setup_entry(
 ) -> None:
     """Add the sensors for every configured probe."""
     coordinator = entry.runtime_data
-    entities: list[SensorEntity] = []
-    for device in coordinator.devices:
-        entities.extend(build_sensors(coordinator, device))
-    async_add_entities(entities)
+    for subentry_id, device in probes(entry).items():
+        async_add_entities(
+            build_sensors(coordinator, device), config_subentry_id=subentry_id
+        )

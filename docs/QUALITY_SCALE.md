@@ -36,12 +36,12 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 
 | Rule | Status | Notes |
 | --- | --- | --- |
-| action-setup | Exempt | No integration services. The Active switch's on and off only update the entry's options. |
+| action-setup | Exempt | No integration services. The Active switch's on and off only update the probe's subentry. |
 | appropriate-polling | Done | 20 min default, 5 min floor. See [core parity](#core-parity-notes) on the configurable interval. |
 | brands | Done | `brand/` icons and logos. |
 | common-modules | Done | Coordinator in `coordinator.py`, shared entity base in `entity.py`. |
-| config-flow | Done | Every flow field has a `data_description`, checked by `test_every_flow_field_has_a_description`. |
-| config-flow-test-coverage | Done | 100 % covered; every error test resubmits valid input and finishes the flow. |
+| config-flow | Done | Every flow field has a `data_description`, checked by `test_every_flow_field_has_a_description`, which covers the config flow, the options flow and the probe subentry flow. |
+| config-flow-test-coverage | Done | 100 % covered, the probe subentry flow (add, rename) included; every error test resubmits valid input and finishes the flow. |
 | dependency-transparency | Done | [`aiogeodrops`](https://github.com/ajbaldwin/aiogeodrops) is MIT, published to PyPI from public CI with trusted publishing. |
 | docs-actions | Exempt | No actions. |
 | docs-conditions | Exempt | No conditions. |
@@ -61,8 +61,8 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 
 | Rule | Status | Notes |
 | --- | --- | --- |
-| action-exceptions | Exempt | No integration services. The Active switch's on and off only update the entry's options and can't fail. |
-| config-entry-unloading | Done | Unloads the platforms and removes the device-registry listener. The client uses Home Assistant's shared HTTP session, so there is nothing to close. |
+| action-exceptions | Exempt | No integration services. The Active switch's on and off only update the probe's subentry and can't fail. |
+| config-entry-unloading | Done | Unloads the platforms and removes the device-registry listener and the entry's update listener. The client uses Home Assistant's shared HTTP session, so there is nothing to close. |
 | docs-configuration-parameters | Done | README "Advanced Options" table. |
 | docs-installation-parameters | Done | The JSON key (uploaded or pasted) and the optional project ID are described. |
 | entity-unavailable | Done | Per-probe `available` from staleness and expiry. |
@@ -77,7 +77,7 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 | Rule | Status | Notes |
 | --- | --- | --- |
 | devices | Done | One device per probe with serial and model. |
-| diagnostics | Done | `diagnostics.py`. The key and project id are redacted, including from the last error. Probe serials, GeoDrops device ids, names and areas are redacted too, serials and device ids also from the last error, since the public table can be read with a serial or device id; probes are listed as `probe_1`, `probe_2`, ... Home Assistant adds the integration's repair issues to the download, so per-probe issue ids end in the probe's Home Assistant device id, not its serial, and no issue that names a probe is persistent (a persistent issue's placeholders are exported too). |
+| diagnostics | Done | `diagnostics.py`. The key and project id are redacted, including from the last error. Probe serials, GeoDrops device ids, names and areas are redacted too, serials and device ids also from the last error, since the public table can be read with a serial or device id; probes are listed as `probe_1`, `probe_2`, ... in subentry order. A probe's subentry holds its name as the title and its serial as the unique id, so those are redacted as well, and subentry ids are left out. Home Assistant adds the integration's repair issues to the download, so per-probe issue ids end in the probe's Home Assistant device id, not its serial, and no issue that names a probe is persistent (a persistent issue's placeholders are exported too). |
 | discovery | Exempt | Cloud data source; nothing to discover on the network. |
 | discovery-update-info | Exempt | Same. |
 | docs-data-update | Done | README "Polling and cost", "Advanced Options" and the availability rules under "Sensors". |
@@ -94,9 +94,9 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 | entity-translations | Done | |
 | exception-translations | Done | `exceptions` in `strings.json`; every raised HA exception uses a translation key. |
 | icon-translations | Done | `icons.json` with state icons. |
-| reconfiguration-flow | Done | Rotates the key (upload or paste) and/or changes the project. |
-| repair-issues | Done | A non-transient 403 raises an `access_denied` repair, cleared by the next successful poll or on entry removal. A probe whose nextAction has `ATT_DW_NEW` or `DW_RENEW` raises a per-probe `max_moisture_required` or `max_moisture_recalibration` repair, cleared when the code goes, the probe is removed, or the entry is removed. A probe silent past "Offline alert after" raises `probe_offline`, or one entry-wide `data_delayed` when two or more active probes are all silent; a probe whose batteries need replacing now raises `battery_replace`. Each clears when the cause goes, and inactive, disabled or removed probes drop theirs. `probe_offline` survives a restart without being persistent: Home Assistant keeps its id, and the first poll shows it again for a probe that returns no reading. |
-| stale-devices | Done | Options-flow removal, plus `async_remove_config_entry_device` for the device page. |
+| reconfiguration-flow | Done | Rotates the key (upload or paste) and/or changes the project. Each probe has a reconfigure step of its own, which renames it. With an update listener registered, neither reloads through Home Assistant's update-and-reload helper: the listener makes the one reload. |
+| repair-issues | Done | A non-transient 403 raises an `access_denied` repair, cleared by the next successful poll or on entry removal. A probe whose nextAction has `ATT_DW_NEW` or `DW_RENEW` raises a per-probe `max_moisture_required` or `max_moisture_recalibration` repair, cleared when the code goes, the probe is removed, or the entry is removed. A probe silent past "Offline alert after" raises `probe_offline`, or one entry-wide `data_delayed` when two or more active probes are all silent; a probe whose batteries need replacing now raises `battery_replace`. Each clears when the cause goes, and inactive, disabled or removed probes drop theirs; a deleted probe's go at the next setup, before the poll, which may fail. `probe_offline` survives a restart without being persistent: Home Assistant keeps its id, and the first poll shows it again for a probe that returns no reading. |
+| stale-devices | Done | Deleting a probe's subentry removes its device and entities. `async_remove_config_entry_device` lets the device page delete a probe too, and removes its subentry so it doesn't come back. |
 
 ## Platinum
 
@@ -138,15 +138,6 @@ Not quality-scale rules, but a core reviewer blocks on them. Done:
   integration with a config flow. Custom integrations default to `hub`; set
   `service` if core submission becomes a goal.
 
-## Possible next step: probes as config subentries
-
-Config subentries would give each probe a native "Add probe" button, its own
-reconfigure, and a delete that also removes its device and entities. That
-would replace the add/remove menu in the options flow. It needs
-`VERSION = 2` and an `async_migrate_entry` that moves `options["devices"]`
-into subentries. Entity unique IDs are serial-based, so entities survive.
-Not required for any tier; worth doing if the options flow grows.
-
 ## History
 
 | Release | Content |
@@ -156,3 +147,4 @@ Not required for any tier; worth doing if the options flow grows.
 | 0.6.0 | All of the above, stable |
 | 0.7.0 | New probe-health, battery and watering entities, assessed against the same rules |
 | 0.9.4-beta.2 | Reassessed against the 0.8 and 0.9 changes; hassfest's validators run on a core copy. Fixed: the options flow's `ConfigEntry` annotation (runtime-data), a missing `data_description` (config-flow), and probe identifiers in diagnostics |
+| Unreleased | Probes as config subentries: an "Add probe" button, per-probe rename and delete, and entry version 2 with a migration that moves `options["devices"]` into subentries and keeps every device and entity. The options flow is the Advanced Options only. See `docs/specs/probe-subentries.md` |

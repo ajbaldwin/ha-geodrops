@@ -87,17 +87,80 @@ def test_binary_sensor_icons_only_reference_real_binary_sensors():
     assert set(icons) <= {d.translation_key for d in BINARY_SENSOR_DESCRIPTIONS}
 
 
+def _flows(strings):
+    """Return every flow's strings by name: config, options and each subentry type."""
+    return {
+        "config": strings["config"],
+        "options": strings["options"],
+        **{
+            f"config_subentries.{subentry_type}": flow
+            for subentry_type, flow in strings["config_subentries"].items()
+        },
+    }
+
+
 def test_every_flow_field_has_a_description():
     # quality scale config-flow: each field needs a data_description
-    strings = _load("strings.json")
+    # Subentries spec criterion 12: the subentry steps' fields too.
+    flows = _flows(_load("strings.json"))
+    assert set(flows) == {"config", "options", "config_subentries.probe"}
     missing = [
         f"{flow}.{step}.{field}"
-        for flow in ("config", "options")
-        for step, entry in strings[flow]["step"].items()
+        for flow, strings in flows.items()
+        for step, entry in strings["step"].items()
         for field in entry.get("data", {})
         if field not in entry.get("data_description", {})
     ]
     assert missing == []
+    # A step with fields the test can't see would pass for the wrong reason.
+    assert set(flows["config_subentries.probe"]["step"]["user"]["data"]) == {
+        "serial",
+        "name",
+        "area_id",
+    }
+    assert set(flows["config_subentries.probe"]["step"]["reconfigure"]["data"]) == {
+        "name"
+    }
+
+
+def test_probe_subentry_strings():
+    # Subentries spec criterion 12: what Home Assistant needs to show the "Add
+    # probe" button, a probe's "Rename probe" menu entry, both forms, their
+    # errors and the two ways a flow can end without a form.
+    probe = _load("strings.json")["config_subentries"]["probe"]
+    assert probe["entry_type"]
+    assert set(probe["initiate_flow"]) == {"user", "reconfigure"}
+    assert all(probe["initiate_flow"].values())
+    assert set(probe["step"]) == {"user", "reconfigure"}
+    for step in probe["step"].values():
+        assert step["title"]
+        assert all(step["data"].values())
+        assert all(step["data_description"].values())
+    assert set(probe["error"]) >= {
+        "cannot_connect",
+        "device_not_found",
+        "duplicate_device",
+        "invalid_auth",
+        "invalid_credentials",
+        "unknown",
+    }
+    assert all(probe["error"].values())
+    assert set(probe["abort"]) >= {"already_configured", "reconfigure_successful"}
+    assert all(probe["abort"].values())
+    # hassfest: a custom integration's strings can't refer to other keys.
+    assert "[%key:" not in json.dumps(probe)
+
+
+def test_options_strings_are_only_the_advanced_options():
+    # Subentries spec criterion 8: adding and removing probes left the
+    # options flow, and their strings with them.
+    options = _load("strings.json")["options"]
+    assert len(options["step"]) == 1
+    assert set(options["error"]) == {"warn_above_skip", "expire_below_interval"}
+    assert "abort" not in options
+    text = json.dumps(options)
+    for gone in ("add_device", "remove_device", "duplicate_device", "no_devices"):
+        assert gone not in text
 
 
 def test_every_credential_step_error_has_text():
@@ -131,10 +194,10 @@ def test_adding_a_probe_later_describes_the_same_7_day_search():
     # Subentries spec criterion 2: the form says "in the last 7 days" whether
     # the probe is the first or a later one.
     strings = _load("strings.json")
-    first, later = strings["config"], strings["options"]
+    first, later = strings["config"], strings["config_subentries"]["probe"]
     assert "in the last 7 days" in later["error"]["device_not_found"]
     assert later["error"]["device_not_found"] == first["error"]["device_not_found"]
     assert (
-        later["step"]["add_device"]["data_description"]["serial"]
+        later["step"]["user"]["data_description"]["serial"]
         == first["step"]["add_device"]["data_description"]["serial"]
     )

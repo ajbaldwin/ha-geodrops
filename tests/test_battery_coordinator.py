@@ -2,7 +2,6 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 from aiogeodrops import BatteryPoint, DeviceReading, GeoDropsQueryError
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.geodrops import const
 from custom_components.geodrops.battery import HISTORY_DAYS
@@ -12,22 +11,22 @@ from custom_components.geodrops.coordinator import (
 )
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
-from tests.common import add_probe_devices, probe_issue_id
+from tests.common import (
+    BACK,
+    FRONT,
+    add_probe_devices,
+    new_subentry,
+    probe_entry,
+    probe_issue_id,
+    subentry_of,
+)
 
 
 def _entry(hass, *devices):
     """The entry "e1" with these probes, each with its Home Assistant device."""
     if (entry := hass.config_entries.async_get_entry("e1")) is not None:
         return entry
-    entry = MockConfigEntry(
-        domain=const.DOMAIN,
-        entry_id="e1",
-        data={const.CONF_PROJECT_ID: "p", const.CONF_CREDENTIALS_JSON: "{}"},
-        options={
-            const.CONF_DEVICES: list(devices)
-            or [{"serial": "AAA111", "device_id": 1001, "name": "Front"}]
-        },
-    )
+    entry = probe_entry(*devices, entry_id="e1", key="{}")
     entry.add_to_hass(hass)
     add_probe_devices(hass, entry)
     return entry
@@ -189,13 +188,9 @@ async def test_malformed_battery_history_keeps_the_poll(hass):
 
 
 async def test_a_newly_polled_probe_gets_its_history_at_the_next_poll(hass):
-    front = {"serial": "AAA111", "device_id": 1001, "name": "Front"}
-    back = {"serial": "BBB222", "device_id": 1002, "name": "Back"}
-    coord = _coordinator(hass, _entry(hass, front))
+    coord = _coordinator(hass, _entry(hass, FRONT))
     await _poll(coord)
-    hass.config_entries.async_update_entry(
-        coord.config_entry, options={const.CONF_DEVICES: [front, back]}
-    )
+    hass.config_entries.async_add_subentry(coord.config_entry, new_subentry(BACK))
     await _poll(coord, {1001: _reading(), 1002: _reading(1002)})
     assert coord.client.fetch_battery_history.await_count == 2
     coord.client.fetch_battery_history.assert_awaited_with([1001, 1002], HISTORY_DAYS)
@@ -238,9 +233,7 @@ async def test_unknown_outlook_keeps_the_repair(hass):
 
 
 async def test_inactive_probe_raises_no_battery_repair(hass):
-    entry = _entry(
-        hass, {"serial": "AAA111", "device_id": 1001, "name": "Front", "active": False}
-    )
+    entry = _entry(hass, {**FRONT, "active": False})
     coord = _coordinator(hass, entry, history={1001: _history(COLLAPSED)})
     await _poll(coord)
     assert _battery_issues(hass) == []
@@ -249,8 +242,8 @@ async def test_inactive_probe_raises_no_battery_repair(hass):
 async def test_removed_probe_takes_its_battery_repair_with_it(hass):
     coord = _coordinator(hass, history={1001: _history(COLLAPSED)})
     await _poll(coord)
-    hass.config_entries.async_update_entry(
-        coord.config_entry, options={const.CONF_DEVICES: []}
+    hass.config_entries.async_remove_subentry(
+        coord.config_entry, subentry_of(coord.config_entry, "AAA111").subentry_id
     )
     await _poll(coord)
     assert _battery_issues(hass) == []
