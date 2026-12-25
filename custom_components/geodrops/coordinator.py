@@ -360,10 +360,13 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
         data = event.data
         if data["action"] != "update" or "disabled_by" not in data["changes"]:
             return
-        device = dr.async_get(self.hass).async_get(data["device_id"])
-        if device is None or self.config_entry.entry_id not in device.config_entries:
-            return
-        self.sync_issues()
+        if any(
+            device.id == data["device_id"]
+            for device in dr.async_entries_for_config_entry(
+                dr.async_get(self.hass), self.config_entry.entry_id
+            )
+        ):
+            self.sync_issues()
 
     @property
     def lookback_hours(self) -> int:
