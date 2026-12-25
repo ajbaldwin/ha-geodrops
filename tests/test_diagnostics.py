@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 from unittest.mock import MagicMock
 
@@ -7,7 +7,10 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.geodrops import const
 from custom_components.geodrops.diagnostics import async_get_config_entry_diagnostics
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.json import json_dumps
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 from tests.common import patch_client
 
 READ_AT = datetime(2026, 9, 29, 6, 0, tzinfo=UTC)
@@ -247,3 +250,58 @@ async def test_diagnostics_list_columns_missing_from_the_table(hass):
     diag = await async_get_config_entry_diagnostics(hass, entry)
 
     assert diag["coordinator"]["missing_columns"] == ["deviceBattMV", "qcn"]
+
+
+async def test_the_download_names_no_probe_with_open_repairs(hass, hass_client):
+    # Spec criterion 6. Home Assistant adds the integration's repair issues to
+    # the download itself, so this goes through its view, not our function.
+    assert await async_setup_component(hass, "diagnostics", {})
+    entry = MockConfigEntry(
+        domain=const.DOMAIN,
+        unique_id="my-project",
+        data={
+            const.CONF_PROJECT_ID: "my-project",
+            const.CONF_CREDENTIALS_JSON: '{"private_key":"secret"}',
+        },
+        options={
+            const.CONF_DEVICES: [
+                {
+                    "serial": "ZQX987",
+                    "device_id": 7654321,
+                    "name": "Frontlawn",
+                    "area_id": "sidegarden",
+                }
+            ]
+        },
+    )
+    entry.add_to_hass(hass)
+    now = dt_util.utcnow()
+    silent = DeviceReading(
+        **{
+            **_reading().__dict__,
+            "device_id": 7654321,
+            "read_at": now - timedelta(hours=30),
+        }
+    )
+    flat = {7654321: [BatteryPoint(now - timedelta(hours=31), 4000.0)]}
+    with (
+        patch_client("fetch_latest", return_value={7654321: silent}),
+        patch_client("fetch_battery_history", return_value=flat),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    raised = {
+        issue.translation_key
+        for (domain, _), issue in ir.async_get(hass).issues.items()
+        if domain == const.DOMAIN
+    }
+    assert raised == {"probe_offline", "battery_replace", "max_moisture_required"}
+
+    client = await hass_client()
+    response = await client.get(f"/api/diagnostics/config_entry/{entry.entry_id}")
+    assert response.status == 200
+    download = await response.text()
+
+    assert len(json.loads(download)["issues"]) == 3
+    for private in ("ZQX987", "7654321", "Frontlawn", "sidegarden", "my-project"):
+        assert private not in download

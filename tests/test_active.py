@@ -17,7 +17,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.util import dt as dt_util
-from tests.common import FakeGeoDropsClient, patch_client
+from tests.common import FakeGeoDropsClient, patch_client, probe_issue_id
 
 SWITCH = "switch.front_active"
 
@@ -195,7 +195,9 @@ async def test_inactive_probe_is_still_polled(hass):
 async def test_turning_a_probe_inactive_clears_its_repairs_at_once(hass):
     entry = _entry(hass)
     await _setup(hass, entry, {1001: _max_moisture()})
-    assert _issues(hass) == [f"max_moisture_required_{entry.entry_id}_AAA111"]
+    assert _issues(hass) == [
+        probe_issue_id(hass, entry, "max_moisture_required", "AAA111")
+    ]
     await _switch(hass, "turn_off")
     assert _issues(hass) == []
     await _poll(hass, entry, {1001: _max_moisture()})
@@ -207,13 +209,15 @@ async def test_turning_a_probe_back_on_brings_its_repairs_back(hass):
     await _setup(hass, entry, {1001: _max_moisture()})
     await _switch(hass, "turn_off")
     await _switch(hass, "turn_on")
-    assert _issues(hass) == [f"max_moisture_required_{entry.entry_id}_AAA111"]
+    assert _issues(hass) == [
+        probe_issue_id(hass, entry, "max_moisture_required", "AAA111")
+    ]
 
 
 async def test_inactive_probe_raises_no_offline_repair(hass):
     entry = _entry(hass)
     await _setup(hass, entry, {1001: _reading(hours_old=30)})
-    assert _issues(hass) == [f"probe_offline_{entry.entry_id}_AAA111"]
+    assert _issues(hass) == [probe_issue_id(hass, entry, "probe_offline", "AAA111")]
     await _switch(hass, "turn_off")
     assert _issues(hass) == []
     await _poll(hass, entry, {1001: _reading(hours_old=31)})
@@ -243,11 +247,12 @@ async def test_inactive_probe_reporting_counts_as_data_arriving(hass):
         entry,
         {1001: _reading(1001, 30), 1002: _reading(1002, 30), 1003: _reading(1003)},
     )
-    eid = entry.entry_id
-    assert _issues(hass) == [
-        f"probe_offline_{eid}_AAA111",
-        f"probe_offline_{eid}_BBB222",
-    ]
+    assert _issues(hass) == sorted(
+        [
+            probe_issue_id(hass, entry, "probe_offline", "AAA111"),
+            probe_issue_id(hass, entry, "probe_offline", "BBB222"),
+        ]
+    )
 
 
 async def test_data_delayed_needs_two_active_probes(hass):
@@ -257,7 +262,7 @@ async def test_data_delayed_needs_two_active_probes(hass):
         {"serial": "BBB222", "device_id": 1002, "name": "Back", "active": False},
     )
     await _setup(hass, entry, {1001: _reading(1001, 30), 1002: _reading(1002, 30)})
-    assert _issues(hass) == [f"probe_offline_{entry.entry_id}_AAA111"]
+    assert _issues(hass) == [probe_issue_id(hass, entry, "probe_offline", "AAA111")]
 
 
 async def test_inactive_probe_logs_no_staleness_warning(hass, caplog):
@@ -296,7 +301,7 @@ def _disable(hass, entry, serial):
 async def test_disabled_probe_is_not_polled_and_drops_its_repairs(hass):
     entry = _two_probes(hass)
     await _setup(hass, entry, {1001: _reading(1001, 30), 1002: _reading(1002)})
-    assert _issues(hass) == [f"probe_offline_{entry.entry_id}_AAA111"]
+    assert _issues(hass) == [probe_issue_id(hass, entry, "probe_offline", "AAA111")]
     _disable(hass, entry, "AAA111")
     await hass.async_block_till_done()
     assert _issues(hass) == []  # at once, not at the next poll
@@ -313,7 +318,7 @@ async def test_disabled_probe_does_not_count_toward_data_delayed(hass):
     _disable(hass, entry, "AAA111")
     await hass.async_block_till_done()
     await _poll(hass, entry, {1002: _reading(1002, 30)})
-    assert _issues(hass) == [f"probe_offline_{entry.entry_id}_BBB222"]
+    assert _issues(hass) == [probe_issue_id(hass, entry, "probe_offline", "BBB222")]
 
 
 async def test_another_integrations_device_is_ignored(hass):

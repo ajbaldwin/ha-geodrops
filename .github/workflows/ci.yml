@@ -14,6 +14,14 @@ jobs:
         with: { python-version: "3.14" }
       # aiogeodrops comes from the manifest, so CI tests the version users get.
       - run: pip install -r requirements-dev.txt $(jq -r '.requirements[]' custom_components/geodrops/manifest.json)
+      # Home Assistant pins its other dependencies in a constraints file it
+      # ships. Without it pip takes the newest release of each, which the pinned
+      # Home Assistant's test fixtures may not support. Installing again with
+      # the file moves them to the versions that Home Assistant release uses.
+      - run: >-
+          pip install
+          -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
+          -r requirements-dev.txt $(jq -r '.requirements[]' custom_components/geodrops/manifest.json)
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy

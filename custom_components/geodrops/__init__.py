@@ -12,7 +12,12 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import const
 from .const import DeviceConfig
-from .coordinator import GeoDropsConfigEntry, GeoDropsCoordinator, delete_entry_issues
+from .coordinator import (
+    GeoDropsConfigEntry,
+    GeoDropsCoordinator,
+    delete_entry_issues,
+    migrate_issue_ids,
+)
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]
 
@@ -46,14 +51,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: GeoDropsConfigEntry) -> 
         )
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # A probe's repairs are keyed by its device, which a newly added probe has
+    # only now, so the first poll raised none for it.
+    coordinator.sync_issues()
     return True
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: GeoDropsConfigEntry) -> bool:
     """Migrate an entry from an older version of the integration.
 
-    Home Assistant itself refuses an entry from a newer major version.
+    An entry from a newer major version is refused: its layout is unknown.
+    Newer Home Assistant releases refuse it before calling this, but older
+    ones the integration still supports leave it to the integration.
     """
+    if entry.version > 1:
+        return False
     if entry.minor_version < 2:
         # Battery Status was disabled by default; now it is the battery warning,
         # so turn it on once for existing installs. One the user disabled stays so.
@@ -66,6 +78,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: GeoDropsConfigEntry) -
             ):
                 registry.async_update_entity(entity.entity_id, disabled_by=None)
         hass.config_entries.async_update_entry(entry, minor_version=2)
+    if entry.minor_version < 3:
+        # Per-probe repair ids ended in the serial, which showed in diagnostics.
+        migrate_issue_ids(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=3)
     return True
 
 

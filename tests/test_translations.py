@@ -125,3 +125,16 @@ def test_switch_translations_and_icons_match_descriptions():
     assert strings[ACTIVE_DESCRIPTION.translation_key]["name"]
     assert set(icons) == {ACTIVE_DESCRIPTION.translation_key}
     assert [k for k in [*strings, *icons] if not KEY.match(k)] == []
+
+
+def test_adding_a_probe_later_describes_the_same_7_day_search():
+    # Subentries spec criterion 2: the form says "in the last 7 days" whether
+    # the probe is the first or a later one.
+    strings = _load("strings.json")
+    first, later = strings["config"], strings["options"]
+    assert "in the last 7 days" in later["error"]["device_not_found"]
+    assert later["error"]["device_not_found"] == first["error"]["device_not_found"]
+    assert (
+        later["step"]["add_device"]["data_description"]["serial"]
+        == first["step"]["add_device"]["data_description"]["serial"]
+    )
