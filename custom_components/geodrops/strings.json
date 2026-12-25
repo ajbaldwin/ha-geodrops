@@ -65,7 +65,8 @@
       "cannot_connect": "Could not query BigQuery. Check the project id and that the service account has BigQuery Job User.",
       "device_not_found": "No readings found for that serial in the last 7 days. Check the serial.",
       "invalid_auth": "Google rejected this service-account key. It may have been deleted or revoked, or its service account disabled. Create a new JSON key and try again.",
-      "unknown": "Unexpected error. Check the Home Assistant log for details."
+      "unknown": "Unexpected error. Check the Home Assistant log for details.",
+      "name_required": "Enter a name."
     },
     "abort": {
       "already_configured": "This GeoDrops project is already configured.",
@@ -117,7 +118,8 @@
       },
       "abort": {
         "already_configured": "That serial is already configured.",
-        "reconfigure_successful": "The probe was renamed."
+        "reconfigure_successful": "The probe was renamed.",
+        "not_migrated": "GeoDrops has not finished upgrading how it stores your probes, so they can't be changed yet. Restart Home Assistant. If the integration then shows a migration error, check the Home Assistant log."
       }
     }
   },

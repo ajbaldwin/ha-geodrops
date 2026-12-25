@@ -31,6 +31,10 @@ PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]
 
 async def async_setup_entry(hass: HomeAssistant, entry: GeoDropsConfigEntry) -> bool:
     """Set up GeoDrops from a config entry."""
+    # First, before anything that can fail: a probe deleted while the entry
+    # wasn't loaded was not followed by a reload, and neither the stored key
+    # nor the first poll has to work for its repairs to go.
+    delete_removed_probe_issues(hass, entry)
     try:
         client = GeoDropsClient(
             async_get_clientsession(hass),
@@ -49,8 +53,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: GeoDropsConfigEntry) -> 
     # lost when Home Assistant stopped between saving the entry and the
     # registries, or while an older release was installed.
     link_probes(hass, entry)
-    # Before the first poll, which can fail.
-    delete_removed_probe_issues(hass, entry)
 
     # Home Assistant doesn't reload an entry whose subentries change, so an
     # update listener does. It makes the one reload for every change, which is
@@ -92,7 +94,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: GeoDropsConfigEntry) -
     Newer Home Assistant releases refuse it before calling this, but older
     ones the integration still supports leave it to the integration.
     """
-    if entry.version > 2:
+    if entry.version > const.ENTRY_VERSION:
         return False
     if entry.version == 1:
         _migrate_version_1(hass, entry)
@@ -212,7 +214,12 @@ async def async_remove_config_entry_device(
     Probes are only ever added by the user, so there is no way to tell a dead
     probe from a quiet one; removal is theirs to decide. Removing its subentry
     too keeps it from coming back on the next reload.
+
+    Refused while the entry is waiting to be migrated: the probe would come
+    back from the options, which the next start migrates from.
     """
+    if entry.version < const.ENTRY_VERSION:
+        return False
     serials = {
         ident for domain, ident in device_entry.identifiers if domain == const.DOMAIN
     }

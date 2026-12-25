@@ -11,6 +11,7 @@ from custom_components.geodrops import const
 from homeassistant import config_entries, data_entry_flow
 from tests.common import (
     FakeGeoDropsClient,
+    load_strings,
     patch_client,
     patch_client_init,
     probe_entry,
@@ -327,3 +328,32 @@ async def test_unexpected_lookup_error_is_logged_without_the_serial(hass, caplog
     (logged,) = [r for r in caplog.records if r.levelname == "ERROR"]
     assert "looking up" in logged.getMessage()
     assert "ZQX987" not in logged.getMessage()
+
+
+async def test_first_probe_name_is_trimmed(hass):
+    result = await _at_add_device(hass)
+    with _known_probe():
+        result = await _submit_probe(
+            hass, result["flow_id"], **{const.DEV_NAME: "  Front "}
+        )
+    assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    (probe,) = result["result"].subentries.values()
+    assert probe.title == "Front"
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+async def test_first_probe_rejects_a_blank_name_without_a_query(hass, blank):
+    # A probe without a name would be a row with no title, and its device
+    # would be named after the integration.
+    result = await _at_add_device(hass)
+    with _known_probe() as lookup:
+        result = await _submit_probe(hass, result["flow_id"], **{const.DEV_NAME: blank})
+    assert result["type"] == data_entry_flow.FlowResultType.FORM
+    assert result["step_id"] == "add_device"
+    assert result["errors"] == {const.DEV_NAME: "name_required"}
+    lookup.assert_not_awaited()
+    assert load_strings()["config"]["error"]["name_required"]
+
+    with _known_probe():
+        result = await _submit_probe(hass, result["flow_id"])
+    assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY

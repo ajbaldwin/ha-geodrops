@@ -25,6 +25,12 @@ CONF_SCAN_INTERVAL: Final = "scan_interval_minutes"
 CONF_SKIP_HOURS: Final = "staleness_skip_hours"
 CONF_WARN_HOURS: Final = "staleness_warn_hours"
 
+# The config entry's (major) version. In version 2 each probe is a config
+# subentry; version 1 kept them in the options. An entry still at version 1,
+# after a migration that failed, is migrated from the options at the next
+# start, so its probes can't be added, renamed or deleted until then.
+ENTRY_VERSION: Final = 2
+
 # Each probe is a config subentry of this type. Its title is the probe's name,
 # its unique id the serial, and its data holds DEV_ID and, optionally, DEV_AREA
 # and DEV_ACTIVE.

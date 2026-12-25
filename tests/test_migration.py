@@ -5,6 +5,7 @@ Each test starts from what an existing install has: the probes in
 entry itself rather than on a subentry, with the changes a user makes to them.
 """
 
+from contextlib import contextmanager
 from datetime import timedelta
 import inspect
 from unittest.mock import patch
@@ -563,25 +564,27 @@ async def test_setup_changes_nothing_when_everything_is_linked(hass, fetch):
 # --- Home Assistant before 2026.8 ------------------------------------------------------
 
 
-async def test_devices_are_linked_in_two_calls_where_they_cannot_be_moved(
-    hass, removals
-):
-    # Subentries spec edge case. Home Assistant 2026.3.0's async_update_device
-    # has no `new_config_subentry_id`: a device is put on a subentry with
-    # `add_config_entry_id` and `add_config_subentry_id`, and taken off the
-    # entry itself with `remove_config_entry_id` and
-    # `remove_config_subentry_id=None`, in two calls. One call with all four
-    # deletes the device there, and removing first does too. The pinned Home
-    # Assistant can't run that code, so the registry method is replaced by one
-    # with the old parameters, which records the calls and then moves the
-    # device the new way.
-    entry = _old_install(hass)
-    before = _registered(hass, entry)
+@contextmanager
+def _registry_of_2026_3(fail_leaving_the_entry=0):
+    """Give the device registry Home Assistant 2026.3.0's async_update_device.
+
+    It yields the calls made: ("entity", entity id, subentry id) for each
+    entity put on a subentry, and ("device", device id, arguments). The old
+    method records what it is asked and, once a device has been added to a
+    subentry and then taken off the entry itself, moves it the new way, which
+    is all the pinned Home Assistant can do. Until that second call the
+    device is, as far as this stand-in goes, on both.
+
+    `fail_leaving_the_entry` makes that many of the second calls raise.
+    """
     unset = object()
-    calls = []  # ("entity", entity id, subentry id) or ("device", id, arguments)
+    calls = []
     added = {}  # device id -> the subentry it was added to
+    failures = [RuntimeError("the registry could not be written")]
+    failures *= fail_leaving_the_entry
     move = dr.DeviceRegistry.async_update_device
     update_entity = er.EntityRegistry.async_update_entity
+    assert "new_config_subentry_id" in inspect.signature(move).parameters
 
     def _update_device_2026_3(
         registry,
@@ -606,6 +609,8 @@ async def test_devices_are_linked_in_two_calls_where_they_cannot_be_moved(
         if add_config_subentry_id is not unset:
             added[device_id] = add_config_subentry_id
         if remove_config_entry_id is not unset:
+            if failures:
+                raise failures.pop()
             # Only now is the device on its subentry alone.
             move(registry, device_id, new_config_subentry_id=added[device_id])
 
@@ -614,11 +619,29 @@ async def test_devices_are_linked_in_two_calls_where_they_cannot_be_moved(
             calls.append(("entity", entity_id, changes["config_subentry_id"]))
         return update_entity(registry, entity_id, **changes)
 
-    assert "new_config_subentry_id" in inspect.signature(move).parameters
     with (
         patch.object(dr.DeviceRegistry, "async_update_device", _update_device_2026_3),
         patch.object(er.EntityRegistry, "async_update_entity", _record_entity),
     ):
+        yield calls
+
+
+async def test_devices_are_linked_in_two_calls_where_they_cannot_be_moved(
+    hass, removals
+):
+    # Subentries spec edge case. Home Assistant 2026.3.0's async_update_device
+    # has no `new_config_subentry_id`: a device is put on a subentry with
+    # `add_config_entry_id` and `add_config_subentry_id`, and taken off the
+    # entry itself with `remove_config_entry_id` and
+    # `remove_config_subentry_id=None`, in two calls. One call with all four
+    # deletes the device there, and removing first does too. The pinned Home
+    # Assistant can't run that code, so the registry method is replaced by one
+    # with the old parameters, which records the calls and then moves the
+    # device the new way.
+    entry = _old_install(hass)
+    before = _registered(hass, entry)
+
+    with _registry_of_2026_3() as calls:
         assert await async_migrate_entry(hass, entry) is True
 
     assert (entry.version, entry.minor_version) == (2, 3)
@@ -642,6 +665,47 @@ async def test_devices_are_linked_in_two_calls_where_they_cannot_be_moved(
         first_device_call = calls.index(device_calls[0])
         linked = [c for c in calls[:first_device_call] if c[0] == "entity"]
         assert {c[1] for c in linked if c[2] == subentry_id} == entity_ids
+    assert removals == []
+    assert _registered(hass, entry) == before
+    for serial in ("AAA111", "BBB222", "CCC333"):
+        _assert_linked(hass, entry, serial)
+
+
+async def test_device_left_on_the_entry_and_its_subentry_is_repaired_at_the_next_start(
+    hass, fetch, removals
+):
+    # On Home Assistant 2026.3.0 the second of the two calls can fail, which
+    # leaves the first probe's device on both the entry and its subentry. The
+    # upgrade fails, and the next start links the device again, in the same
+    # two calls and in the same order, and finishes.
+    entry = _old_install(hass)
+    before = _registered(hass, entry)
+    front = before["AAA111"]["device"]["id"]
+
+    with _registry_of_2026_3(fail_leaving_the_entry=1) as calls:
+        await _start(hass, entry)
+        assert entry.state is ConfigEntryState.MIGRATION_ERROR
+        assert (entry.version, entry.minor_version) == (1, 3)
+        assert const.CONF_DEVICES in entry.options
+        assert [list(c[2]) for c in calls if c[0] == "device"] == [
+            ["add_config_entry_id", "add_config_subentry_id"],
+            ["remove_config_entry_id", "remove_config_subentry_id"],
+        ]
+        calls.clear()
+
+        # The next start.
+        entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+        await _start(hass, entry)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert (entry.version, entry.minor_version) == (2, 3)
+    assert serials(entry) == ["AAA111", "BBB222", "CCC333"]
+    subentry_id = subentry_of(entry, "AAA111").subentry_id
+    # Front's device again: added to the same subentry, then off the entry.
+    assert [c[2] for c in calls if c[0] == "device" and c[1] == front][:2] == [
+        {"add_config_entry_id": entry.entry_id, "add_config_subentry_id": subentry_id},
+        {"remove_config_entry_id": entry.entry_id, "remove_config_subentry_id": None},
+    ]
     assert removals == []
     assert _registered(hass, entry) == before
     for serial in ("AAA111", "BBB222", "CCC333"):

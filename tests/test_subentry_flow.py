@@ -15,11 +15,13 @@ from aiogeodrops import (
     GeoDropsCredentialsError,
 )
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.geodrops import const
 from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 from tests.common import (
+    BACK,
     FRONT,
     SUBENTRY_TYPE,
     FakeGeoDropsClient,
@@ -27,6 +29,7 @@ from tests.common import (
     patch_client,
     patch_client_init,
     probe_entry,
+    probe_subentry,
     serials,
     subentry_of,
 )
@@ -251,6 +254,31 @@ async def test_add_probe_already_searching_7_days_queries_once(hass):
     lookup.assert_awaited_once_with("BBB222", const.MAX_LOOKBACK_HOURS)
 
 
+async def test_add_probe_trims_the_name(hass):
+    entry, result = await _open_add(hass)
+    with _known_probe():
+        result = await _submit(hass, result, name="  Back ")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert subentry_of(entry, "BBB222").title == "Back"
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+async def test_add_probe_rejects_a_blank_name_without_a_query(hass, blank):
+    # A probe without a name would be a row with no title, and its device
+    # would be named after the integration. The same error as on rename.
+    entry, result = await _open_add(hass)
+    with _known_probe() as lookup:
+        result = await _submit(hass, result, name=blank)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {const.DEV_NAME: "name_required"}
+    lookup.assert_not_awaited()
+    assert FakeGeoDropsClient.created == []
+    assert serials(entry) == ["AAA111"]
+    assert "name_required" in load_strings()["config_subentries"]["probe"]["error"]
+    await _assert_add_recovers(hass, entry, result)
+
+
 # --- Rename probe ----------------------------------------------------------------
 
 
@@ -306,3 +334,60 @@ async def test_rename_only_touches_the_chosen_probe(hass):
     entry, _, result = await _open_rename(hass, FRONT, back)
     await _rename(hass, result, "Lawn")
     assert [s.title for s in entry.subentries.values()] == ["Lawn", "Back"]
+
+
+async def test_rename_and_add_use_the_same_blank_name_error(hass):
+    _, _, result = await _open_rename(hass, FRONT)
+    result = await _rename(hass, result, " ")
+    assert result["errors"] == {const.DEV_NAME: "name_required"}
+
+
+# --- An entry that has not finished upgrading ---------------------------------------
+
+
+def _half_migrated_entry(hass):
+    """Return a version 1 entry whose upgrade failed after Front got its subentry.
+
+    Its probes are still in the options, which the next start migrates from.
+    """
+    entry = MockConfigEntry(
+        domain=const.DOMAIN,
+        unique_id="p",
+        version=1,
+        minor_version=3,
+        data={const.CONF_PROJECT_ID: "p", const.CONF_CREDENTIALS_JSON: '{"type":"x"}'},
+        options={const.CONF_DEVICES: [dict(FRONT), {**BACK, "active": False}]},
+        subentries_data=[probe_subentry(FRONT)],
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_add_probe_waits_for_the_upgrade_to_finish(hass):
+    # A probe added now would win over its record in the options, which the
+    # next start still migrates from, and lose that record's name and Active
+    # flag.
+    entry = _half_migrated_entry(hass)
+    with _known_probe() as lookup:
+        result = await hass.config_entries.subentries.async_init(
+            (entry.entry_id, SUBENTRY_TYPE), context={"source": SOURCE_USER}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_migrated"
+    lookup.assert_not_awaited()
+    assert serials(entry) == ["AAA111"]
+    assert load_strings()["config_subentries"]["probe"]["abort"]["not_migrated"]
+
+
+async def test_rename_waits_for_the_upgrade_to_finish(hass):
+    entry = _half_migrated_entry(hass)
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_TYPE),
+        context={
+            "source": SOURCE_RECONFIGURE,
+            "subentry_id": subentry_of(entry, "AAA111").subentry_id,
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_migrated"
+    assert subentry_of(entry, "AAA111").title == "Front"

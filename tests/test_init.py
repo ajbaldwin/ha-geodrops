@@ -27,6 +27,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from tests.common import (
     BACK,
@@ -38,6 +39,7 @@ from tests.common import (
     probe_device,
     probe_entry,
     probe_issue_id,
+    probe_subentry,
     serials,
     subentry_of,
 )
@@ -766,3 +768,111 @@ async def test_deleting_an_unknown_device_leaves_probes_alone(hass):
         await hass.async_block_till_done()
     assert serials(entry) == ["AAA111"]
     assert len(FakeGeoDropsClient.created) == 1  # nothing changed: no reload
+
+
+async def test_deleting_a_probe_through_home_assistants_device_page_command(
+    hass, hass_ws_client
+):
+    # Subentries spec criterion 6, as the device page does it: Home Assistant
+    # asks the integration, then removes the device itself if it is still
+    # there. The probe's subentry removal has already taken it.
+    assert await async_setup_component(hass, "config", {})
+    entry = _entry(hass, FRONT, BACK)
+    with _patch_client(), _patch_fetch() as fetch:
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        device = probe_device(hass, entry, "AAA111")
+        client = await hass_ws_client(hass)
+
+        await client.send_json_auto_id(
+            {"type": "config/device_registry/remove", "device_id": device.id}
+        )
+        response = await client.receive_json()
+        await hass.async_block_till_done()
+
+        assert response["success"], response
+        assert serials(entry) == ["BBB222"]
+        assert dr.async_get(hass).async_get(device.id) is None
+        assert entry.state is ConfigEntryState.LOADED
+        fetch.assert_awaited_with([1002], const.DEFAULT_LOOKBACK_HOURS)
+    assert hass.states.get("sensor.front_dominant_moisture") is None
+    assert hass.states.get("sensor.back_dominant_moisture") is not None
+
+
+async def test_device_page_delete_waits_for_the_upgrade_to_finish(hass):
+    # An entry whose upgrade failed part-way still has its probes in the
+    # options, which the next start migrates from. Deleting one now would
+    # only last until then, so it is refused.
+    entry = MockConfigEntry(
+        domain=const.DOMAIN,
+        unique_id="p",
+        version=1,
+        minor_version=3,
+        data={const.CONF_PROJECT_ID: "p", const.CONF_CREDENTIALS_JSON: '{"type":"x"}'},
+        options={const.CONF_DEVICES: [dict(FRONT), dict(BACK)]},
+        subentries_data=[probe_subentry(FRONT)],
+    )
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(const.DOMAIN, "AAA111")}
+    )
+
+    assert await async_remove_config_entry_device(hass, entry, device) is False
+
+    assert serials(entry) == ["AAA111"]
+    assert len(entry.options[const.CONF_DEVICES]) == 2
+    assert dr.async_get(hass).async_get(device.id) is not None
+
+
+async def test_probe_deleted_while_not_loaded_loses_its_repairs_at_the_next_start(
+    hass,
+):
+    # Nothing reloads an entry that isn't loaded, and the next start may not
+    # get as far as a poll: here the stored key has become unusable. The
+    # deleted probe's repairs must go all the same.
+    entry = _entry(hass, FRONT, BACK)
+    readings = {1001: _max_moisture_reading(), 1002: _max_moisture_reading(1002)}
+    await _setup_with(hass, entry, readings)
+    back_issue = probe_issue_id(hass, entry, "max_moisture_required", "BBB222")
+    assert len(_issues(hass)) == 2
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    hass.config_entries.async_remove_subentry(
+        entry, subentry_of(entry, "AAA111").subentry_id
+    )
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert len(_issues(hass)) == 2  # nothing has run yet
+
+    with _patch_client(side_effect=GeoDropsCredentialsError("bad json")):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert _issues(hass) == [(const.DOMAIN, back_issue)]
+
+
+@pytest.mark.parametrize(
+    ("error", "state"),
+    [
+        (GeoDropsQueryError("503"), ConfigEntryState.SETUP_RETRY),
+        (GeoDropsAuthError("invalid_grant"), ConfigEntryState.SETUP_ERROR),
+    ],
+)
+async def test_failed_setup_leaves_no_update_listener(hass, error, state):
+    # The listener is registered before the first poll. If that poll fails it
+    # must be gone again: the credential steps reload such an entry themselves,
+    # and a second listener would be added by every retry.
+    entry = _entry(hass)
+    with _patch_client(), _patch_fetch(side_effect=error):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is state
+    assert entry.update_listeners == []
+
+    with _patch_client(), _patch_fetch():
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(entry.update_listeners) == 1

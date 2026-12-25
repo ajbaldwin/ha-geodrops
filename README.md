@@ -494,8 +494,10 @@ handful of probes, usage stays well within BigQuery's free tier.
 - **The move to one row per probe is one-way.** A release from before it
   can't read probes stored this way: depending on your Home Assistant
   version it either refuses to load ("Migration error") or loads with no
-  probes. Nothing is deleted either way, and installing the newer release
-  again brings the probes back. Don't add probes while on the older release.
+  probes. Your probes, their devices, entities and history are kept either
+  way and return when you install the newer release again. Open repairs may
+  be raised afresh, including ones you had ignored. Don't add probes while on
+  the older release.
 
 ## Troubleshooting
 

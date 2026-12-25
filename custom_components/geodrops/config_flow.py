@@ -155,6 +155,24 @@ def _device_schema() -> vol.Schema:
     )
 
 
+def _probe_name(user_input: dict[str, Any]) -> str:
+    """Return the probe name typed in, trimmed. Raises _FlowError if it is blank.
+
+    The name is the subentry's title and the device's name: without one the
+    probe's row has no title and its device is named after the integration.
+    """
+    name: str = user_input[const.DEV_NAME].strip()
+    if not name:
+        raise _FlowError("name_required", const.DEV_NAME)
+    return name
+
+
+def _check_new_serial(entry: GeoDropsConfigEntry, serial: str) -> None:
+    """Raise _FlowError if the entry already has a probe with this serial."""
+    if any(subentry.unique_id == serial for subentry in entry.subentries.values()):
+        raise _FlowError("duplicate_device")
+
+
 def _probe_data(user_input: dict[str, Any], device_id: int) -> dict[str, Any]:
     """Build a probe subentry's data from the add-probe form.
 
@@ -245,9 +263,7 @@ async def _find_device_id(
 class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
     """Set up GeoDrops: a GCP project and key, then the first probe."""
 
-    # Version 2: each probe is a config subentry. Raise the version refused
-    # in async_migrate_entry together with this one.
-    VERSION = 2
+    VERSION = const.ENTRY_VERSION
     MINOR_VERSION = 3
 
     def __init__(self) -> None:
@@ -320,18 +336,19 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
         if user_input is not None:
             serial = user_input[const.DEV_SERIAL].strip().upper()
             try:
+                name = _probe_name(user_input)
                 # There is no lookback setting yet: the default window first.
                 device_id = await _find_device_id(
                     self.hass, self._project_id, self._credentials_json, serial
                 )
             except _FlowError as err:
-                errors["base"] = err.key
+                errors[err.field] = err.key
             else:
                 # Another flow may have added this project meanwhile.
                 self._abort_if_unique_id_configured()
                 probe: ConfigSubentryData = {
                     "subentry_type": const.SUBENTRY_PROBE,
-                    "title": user_input[const.DEV_NAME],
+                    "title": name,
                     "unique_id": serial,
                     "data": _probe_data(user_input, device_id),
                 }
@@ -447,7 +464,8 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
             return self.async_update_reload_and_abort(
                 entry, unique_id=unique_id, data_updates=data_updates
             )
-        if entry.unique_id == unique_id and entry.data == entry.data | data_updates:
+        # From the data alone: the listener doesn't reload for a unique id.
+        if entry.data == entry.data | data_updates:
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return self.async_update_and_abort(
             entry, unique_id=unique_id, data_updates=data_updates
@@ -473,38 +491,43 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
 class ProbeSubentryFlow(ConfigSubentryFlow):
     """Add a probe, or rename one.
 
-    Neither step reloads the entry: its update listener does.
+    Neither step reloads the entry: its update listener does. Both wait for
+    an entry that is still to be migrated: its probes are in the options,
+    which the next start migrates from, so a change made here would be lost
+    or would take the place of a probe's stored name and Active flag.
     """
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Add a probe by serial."""
+        entry = self._get_entry()
+        if entry.version < const.ENTRY_VERSION:
+            return self.async_abort(reason="not_migrated")
         errors: dict[str, str] = {}
         if user_input is not None:
-            entry = self._get_entry()
             serial = user_input[const.DEV_SERIAL].strip().upper()
-            if any(s.unique_id == serial for s in entry.subentries.values()):
-                errors["base"] = "duplicate_device"
+            try:
+                name = _probe_name(user_input)
+                # Before the lookup: a duplicate needs no query.
+                _check_new_serial(entry, serial)
+                device_id = await _find_device_id(
+                    self.hass,
+                    entry.data[const.CONF_PROJECT_ID],
+                    entry.data[const.CONF_CREDENTIALS_JSON],
+                    serial,
+                    entry.options.get(
+                        const.CONF_LOOKBACK_HOURS, const.DEFAULT_LOOKBACK_HOURS
+                    ),
+                )
+            except _FlowError as err:
+                errors[err.field] = err.key
             else:
-                try:
-                    device_id = await _find_device_id(
-                        self.hass,
-                        entry.data[const.CONF_PROJECT_ID],
-                        entry.data[const.CONF_CREDENTIALS_JSON],
-                        serial,
-                        entry.options.get(
-                            const.CONF_LOOKBACK_HOURS, const.DEFAULT_LOOKBACK_HOURS
-                        ),
-                    )
-                except _FlowError as err:
-                    errors["base"] = err.key
-                else:
-                    return self.async_create_entry(
-                        title=user_input[const.DEV_NAME],
-                        data=_probe_data(user_input, device_id),
-                        unique_id=serial,
-                    )
+                return self.async_create_entry(
+                    title=name,
+                    data=_probe_data(user_input, device_id),
+                    unique_id=serial,
+                )
         return self.async_show_form(
             step_id="user", data_schema=_device_schema(), errors=errors
         )
@@ -513,17 +536,19 @@ class ProbeSubentryFlow(ConfigSubentryFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
         """Rename a probe: its name is the subentry's title."""
+        entry = self._get_entry()
+        if entry.version < const.ENTRY_VERSION:
+            return self.async_abort(reason="not_migrated")
         errors: dict[str, str] = {}
         subentry = self._get_reconfigure_subentry()
-        name = subentry.title
         if user_input is not None:
-            name = user_input[const.DEV_NAME].strip()
-            if name:
-                return self.async_update_and_abort(
-                    self._get_entry(), subentry, title=name
-                )
-            errors[const.DEV_NAME] = "name_required"
-        schema = vol.Schema({vol.Required(const.DEV_NAME, default=name): str})
+            try:
+                name = _probe_name(user_input)
+            except _FlowError as err:
+                errors[err.field] = err.key
+            else:
+                return self.async_update_and_abort(entry, subentry, title=name)
+        schema = vol.Schema({vol.Required(const.DEV_NAME, default=subentry.title): str})
         return self.async_show_form(
             step_id="reconfigure", data_schema=schema, errors=errors
         )

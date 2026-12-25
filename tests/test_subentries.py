@@ -594,3 +594,24 @@ async def test_reconfigure_reloads_the_loaded_entry_once(hass, fetch, project, k
     assert fetch.await_count == 2
     assert entry.state is ConfigEntryState.LOADED
     assert serials(entry) == ["AAA111"]
+
+
+async def test_reconfigure_reloads_once_when_only_the_unique_id_changes(hass, fetch):
+    # The key and project stay as they are, so the update listener sees
+    # nothing to reload for; the entry's unique id is brought in line with
+    # the project. Reconfigure still reloads, as it does when nothing changes.
+    entry = probe_entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, unique_id="an-older-id")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert fetch.await_count == 1
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await submit_key(hass, result, '{"type":"x"}', project="p")
+    await hass.async_block_till_done()
+
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.unique_id == "p"
+    assert fetch.await_count == 2
+    assert entry.state is ConfigEntryState.LOADED
