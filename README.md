@@ -135,7 +135,7 @@ The config flow is two steps:
 2. **Add a probe.** Enter the probe's **serial number** exactly as shown in
    the GeoDrops app (e.g. `AAA111`) and a friendly name. The integration
    looks up recent readings for that serial to confirm it exists and has
-   reported within the lookback window before adding it — if nothing turns
+   reported in the last 7 days before adding it — if nothing turns
    up, you'll get an error instead of a silently-empty device. This lookup
    only validates the serial; it does not show a live reading preview.
 
@@ -387,17 +387,18 @@ handful of probes, usage stays well within BigQuery's free tier.
   value without a new reading.
 - **Probes are added by serial, not discovered.** The table is shared by all
   GeoDrops users, so the integration can't list "your" probes.
-- **The first probe is found by searching the last 7 days.** Probes added
-  later search the configured lookback window. A probe that hasn't reported
-  in that time can't be added until it does.
+- **A probe is found by searching the last 7 days.** One that hasn't
+  reported in that time can't be added until it does. One that has been
+  silent for a while is added, but its sensors stay unavailable until it
+  reports again.
 - **Moisture reads `unknown` during a new probe's training period**, until
   GeoDrops has calibrated it.
 
 ## Troubleshooting
 
 **"No readings found for that serial"** when adding a probe. Check the
-serial against the GeoDrops app, and that the probe has reported within the
-lookback window (12 hours by default; the first probe searches 7 days).
+serial against the GeoDrops app, and that the probe has reported in the
+last 7 days.
 
 **"Could not query BigQuery"** during setup, or a **"GeoDrops can't query
 BigQuery"** repair (Settings → System → Repairs). Google refused the query.

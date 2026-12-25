@@ -294,6 +294,46 @@ async def test_add_device_searches_the_configured_lookback(hass):
     lookup.assert_awaited_once_with("BBB222", 72)
 
 
+async def test_add_device_search_widens_to_7_days_when_not_found(hass):
+    # Subentries spec criterion 2: every add, not only the first, falls back
+    # to the 7-day search.
+    options = {**_entry().options, const.CONF_LOOKBACK_HOURS: 72}
+    entry, result = await _open(hass, "add_device", options=options)
+    with patch_client("lookup_serial", side_effect=[None, _reading()]) as lookup:
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {const.DEV_SERIAL: "BBB222", const.DEV_NAME: "Back"}
+        )
+    assert [c.args for c in lookup.await_args_list] == [
+        ("BBB222", 72),
+        ("BBB222", const.MAX_LOOKBACK_HOURS),
+    ]
+    assert entry.options[const.CONF_DEVICES][1][const.DEV_SERIAL] == "BBB222"
+
+
+async def test_add_device_not_found_in_7_days_shows_the_error(hass):
+    # Subentries spec criterion 2: nothing found, nothing added.
+    entry, result = await _open(hass, "add_device")
+    with patch_client("lookup_serial", return_value=None) as lookup:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {const.DEV_SERIAL: "BBB222", const.DEV_NAME: "Back"}
+        )
+    assert result["errors"] == {"base": "device_not_found"}
+    assert lookup.await_count == 2
+    assert len(entry.options[const.CONF_DEVICES]) == 1
+
+
+async def test_add_device_already_searching_7_days_queries_once(hass):
+    # A lookback that is already the longest has no wider search to fall back to.
+    options = {**_entry().options, const.CONF_LOOKBACK_HOURS: const.MAX_LOOKBACK_HOURS}
+    _, result = await _open(hass, "add_device", options=options)
+    with patch_client("lookup_serial", return_value=None) as lookup:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {const.DEV_SERIAL: "BBB222", const.DEV_NAME: "Back"}
+        )
+    assert result["errors"] == {"base": "device_not_found"}
+    lookup.assert_awaited_once_with("BBB222", const.MAX_LOOKBACK_HOURS)
+
+
 async def test_remove_with_no_probes_aborts(hass):
     _, result = await _open(hass, "remove_device", options={const.CONF_DEVICES: []})
     assert result["type"] == FlowResultType.ABORT

@@ -14,6 +14,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.geodrops import (
+    async_migrate_entry,
     async_remove_config_entry_device,
     async_setup_entry,
     const,
@@ -397,6 +398,24 @@ async def test_entry_from_a_newer_version_is_not_loaded(hass):
     with _patch_client(), _patch_fetch():
         await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.MIGRATION_ERROR
+
+
+async def test_migration_refuses_an_entry_from_a_newer_version(hass):
+    # Subentries spec, phase 1. Older Home Assistant releases (2026.3) don't
+    # refuse such an entry themselves: they ask the integration, which must say
+    # no rather than load a layout it can't read. So this calls the migration
+    # directly; the test above passes on the pinned release either way.
+    entry = MockConfigEntry(
+        domain=const.DOMAIN,
+        unique_id="p",
+        version=2,
+        data={const.CONF_PROJECT_ID: "p", const.CONF_CREDENTIALS_JSON: '{"type":"x"}'},
+        options={},
+    )
+    entry.add_to_hass(hass)
+    assert await async_migrate_entry(hass, entry) is False
+    # Refused before any of the older migration steps ran.
+    assert (entry.version, entry.minor_version) == (2, 1)
 
 
 def _issues(hass):

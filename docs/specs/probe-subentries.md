@@ -1,6 +1,6 @@
 # Spec: probes as config subentries
 
-Status: draft for the owner's approval. No tests or code before that.
+Status: approved. PR 1 under "Phases" came with this file; PR 2 is still to do.
 
 ## Problem
 
