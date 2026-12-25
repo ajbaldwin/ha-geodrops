@@ -12,7 +12,12 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import const
 from .const import DeviceConfig
-from .coordinator import GeoDropsConfigEntry, GeoDropsCoordinator, delete_entry_issues
+from .coordinator import (
+    GeoDropsConfigEntry,
+    GeoDropsCoordinator,
+    delete_entry_issues,
+    migrate_issue_ids,
+)
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]
 
@@ -46,6 +51,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: GeoDropsConfigEntry) -> 
         )
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # A probe's repairs are keyed by its device, which a newly added probe has
+    # only now, so the first poll raised none for it.
+    coordinator.sync_issues()
     return True
 
 
@@ -70,6 +78,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: GeoDropsConfigEntry) -
             ):
                 registry.async_update_entity(entity.entity_id, disabled_by=None)
         hass.config_entries.async_update_entry(entry, minor_version=2)
+    if entry.minor_version < 3:
+        # Per-probe repair ids ended in the serial, which showed in diagnostics.
+        migrate_issue_ids(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=3)
     return True
 
 

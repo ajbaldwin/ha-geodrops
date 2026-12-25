@@ -37,7 +37,8 @@ _LOGGER = logging.getLogger(__name__)
 TROUBLESHOOTING_URL = "https://github.com/ajbaldwin/ha-geodrops#troubleshooting"
 
 # Per-probe repairs: the issue's translation key, and the nextAction codes
-# that raise it. Each one's issue id is "<key>_<entry id>_<serial>".
+# that raise it. Each one's issue id is "<key>_<entry id>_<probe key>"; see
+# probe_keys.
 PROBE_ISSUES = (
     # Moisture stays unknown until the test is first run.
     ("max_moisture_required", MAX_MOISTURE_CODES),
@@ -86,14 +87,30 @@ def data_delayed_issue_id(entry_id: str) -> str:
     return f"{DATA_DELAYED}_{entry_id}"
 
 
-def offline_issue_id(entry_id: str, serial: str) -> str:
+def probe_keys(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
+    """Return each probe's key for its repair issue ids, by serial.
+
+    The key is the id of the probe's Home Assistant device, not its serial:
+    Home Assistant puts issue ids in diagnostics downloads, and a serial is
+    enough to read a probe's data from GeoDrops' public table. A probe has no
+    key until its entities have been added.
+    """
+    return {
+        serial: device.id
+        for device in dr.async_entries_for_config_entry(dr.async_get(hass), entry_id)
+        for domain, serial in device.identifiers
+        if domain == const.DOMAIN
+    }
+
+
+def offline_issue_id(entry_id: str, key: str) -> str:
     """Return the id of a probe's offline repair issue."""
-    return f"{PROBE_OFFLINE}_{entry_id}_{serial}"
+    return f"{PROBE_OFFLINE}_{entry_id}_{key}"
 
 
-def battery_issue_id(entry_id: str, serial: str) -> str:
+def battery_issue_id(entry_id: str, key: str) -> str:
     """Return the id of a probe's "replace the batteries" repair issue."""
-    return f"{BATTERY_REPLACE}_{entry_id}_{serial}"
+    return f"{BATTERY_REPLACE}_{entry_id}_{key}"
 
 
 def access_denied_issue_id(entry_id: str) -> str:
@@ -104,6 +121,60 @@ def access_denied_issue_id(entry_id: str) -> str:
 def probe_issue_prefixes(entry_id: str) -> tuple[str, ...]:
     """Return the id prefixes of the entry's per-probe repair issues."""
     return tuple(f"{key}_{entry_id}_" for key, _ in PROBE_ISSUES)
+
+
+def create_offline_issue(
+    hass: HomeAssistant, entry_id: str, key: str, device: DeviceConfig, hours: int
+) -> None:
+    """Raise a probe's offline repair, or show it again after a restart.
+
+    It is not persistent: Home Assistant would store its placeholders, the
+    probe's name and serial, and put them in diagnostics downloads. Only the
+    issue's id is kept across a restart, which _sync_offline_issues acts on.
+    """
+    ir.async_create_issue(
+        hass,
+        const.DOMAIN,
+        offline_issue_id(entry_id, key),
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=PROBE_OFFLINE,
+        translation_placeholders={
+            "name": device[const.DEV_NAME],
+            "serial": device[const.DEV_SERIAL],
+            "hours": str(hours),
+        },
+        learn_more_url=TROUBLESHOOTING_URL,
+    )
+
+
+def migrate_issue_ids(hass: HomeAssistant, entry: GeoDropsConfigEntry) -> None:
+    """Move the entry's per-probe repairs off ids that ended in the serial.
+
+    Only an offline repair is carried over, ignored if it was: a probe silent
+    for longer than the lookback returns no row, so no poll would raise it
+    again. The others are raised again by the next poll if they are still due.
+    """
+    registry = ir.async_get(hass)
+    entry_id = entry.entry_id
+    keys = probe_keys(hass, entry_id)
+    hours: int = entry.options.get(const.CONF_ALERT_HOURS, const.DEFAULT_ALERT_HOURS)
+    devices: list[DeviceConfig] = entry.options.get(const.CONF_DEVICES, [])
+    for device in devices:
+        serial = device[const.DEV_SERIAL]
+        old = registry.async_get_issue(const.DOMAIN, offline_issue_id(entry_id, serial))
+        if old is not None and (key := keys.get(serial)) is not None:
+            create_offline_issue(hass, entry_id, key, device, hours)
+            if old.dismissed_version is not None:
+                ir.async_ignore_issue(
+                    hass, const.DOMAIN, offline_issue_id(entry_id, key), True
+                )
+        for old_id in (
+            offline_issue_id(entry_id, serial),
+            battery_issue_id(entry_id, serial),
+            *(f"{prefix}{serial}" for prefix in probe_issue_prefixes(entry_id)),
+        ):
+            ir.async_delete_issue(hass, const.DOMAIN, old_id)
 
 
 def delete_entry_issues(hass: HomeAssistant, entry_id: str) -> None:
@@ -209,8 +280,13 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
         self.hass.config_entries.async_update_entry(
             entry, options={**entry.options, const.CONF_DEVICES: devices}
         )
-        self._sync_issues(self.data or {}, dt_util.utcnow(), self.enabled_devices)
+        self.sync_issues()
         self.async_update_listeners()
+
+    @callback
+    def sync_issues(self) -> None:
+        """Bring the repairs up to date with the readings held now."""
+        self._sync_issues(self.data or {}, dt_util.utcnow(), self.enabled_devices)
 
     @callback
     def async_device_updated(
@@ -223,7 +299,7 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
         device = dr.async_get(self.hass).async_get(data["device_id"])
         if device is None or self.config_entry.entry_id not in device.config_entries:
             return
-        self._sync_issues(self.data or {}, dt_util.utcnow(), self.enabled_devices)
+        self.sync_issues()
 
     @property
     def lookback_hours(self) -> int:
@@ -357,11 +433,16 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
         now: datetime,
         enabled: list[DeviceConfig],
     ) -> None:
-        """Bring the staleness log and every repair up to date."""
+        """Bring the staleness log and every repair up to date.
+
+        A probe with no key yet (see probe_keys) raises no repair: setup syncs
+        again once its entities, and so its device, exist.
+        """
+        keys = probe_keys(self.hass, self.config_entry.entry_id)
         self._log_staleness(readings, now, enabled)
-        self._sync_probe_issues(readings, enabled)
-        self._sync_offline_issues(readings, now, enabled)
-        self._sync_battery_issues(readings, enabled)
+        self._sync_probe_issues(readings, enabled, keys)
+        self._sync_offline_issues(readings, now, enabled, keys)
+        self._sync_battery_issues(readings, enabled, keys)
 
     def _redact(self, err: GeoDropsError) -> str:
         """Strip the user's GCP account from the error, and return its text.
@@ -395,7 +476,10 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
         )
 
     def _sync_probe_issues(
-        self, readings: dict[int, DeviceReading], enabled: list[DeviceConfig]
+        self,
+        readings: dict[int, DeviceReading],
+        enabled: list[DeviceConfig],
+        keys: dict[str, str],
     ) -> None:
         """Raise a repair for each probe GeoDrops wants max-moisture calibrated.
 
@@ -407,12 +491,12 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
         entry_id = self.config_entry.entry_id
         wanted: set[str] = set()
         for device in enabled:
-            if not device_active(device):
-                continue
             serial = device[const.DEV_SERIAL]
+            if not device_active(device) or (key := keys.get(serial)) is None:
+                continue
             reading = readings.get(device[const.DEV_ID])
-            for key, codes in PROBE_ISSUES:
-                issue_id = f"{key}_{entry_id}_{serial}"
+            for translation_key, codes in PROBE_ISSUES:
+                issue_id = f"{translation_key}_{entry_id}_{key}"
                 wanted.add(issue_id)
                 needed = (
                     None if reading is None else has_code(reading.next_action, codes)
@@ -424,7 +508,7 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
                         issue_id,
                         is_fixable=False,
                         severity=ir.IssueSeverity.WARNING,
-                        translation_key=key,
+                        translation_key=translation_key,
                         translation_placeholders={
                             "name": device[const.DEV_NAME],
                             "serial": serial,
@@ -445,7 +529,10 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
                 ir.async_delete_issue(self.hass, const.DOMAIN, issue_id)
 
     def _sync_battery_issues(
-        self, readings: dict[int, DeviceReading], enabled: list[DeviceConfig]
+        self,
+        readings: dict[int, DeviceReading],
+        enabled: list[DeviceConfig],
+        keys: dict[str, str],
     ) -> None:
         """Raise a repair for each probe whose batteries need replacing now.
 
@@ -456,10 +543,10 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
         entry_id = self.config_entry.entry_id
         wanted: set[str] = set()
         for device in enabled:
-            if not device_active(device):
-                continue
             serial = device[const.DEV_SERIAL]
-            issue_id = battery_issue_id(entry_id, serial)
+            if not device_active(device) or (key := keys.get(serial)) is None:
+                continue
+            issue_id = battery_issue_id(entry_id, key)
             wanted.add(issue_id)
             # From `readings`, not self.data: that isn't updated until the poll ends.
             outlook = self._outlook(
@@ -496,13 +583,15 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
         readings: dict[int, DeviceReading],
         now: datetime,
         enabled: list[DeviceConfig],
+        keys: dict[str, str],
     ) -> None:
         """Raise a repair for each probe silent past "Offline alert after".
 
         When two or more probes are silent and none is reporting, the cause is
         GeoDrops' data rather than the probes, so one entry-wide issue replaces
         the per-probe ones. A probe with no reading (after a restart, silent for
-        longer than the lookback) keeps its issues as they are: they persist.
+        longer than the lookback) keeps the issue it had: Home Assistant kept
+        its id, hidden, and this shows it again.
 
         Inactive and disabled probes raise none and never count as silent. An
         inactive probe that is reporting still shows the data is flowing.
@@ -542,27 +631,27 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
             if fresh or len(active) < 2:
                 ir.async_delete_issue(self.hass, const.DOMAIN, delayed_id)
             delayed = registry.async_get_issue(const.DOMAIN, delayed_id) is not None
-            wanted = {
-                offline_issue_id(entry_id, d[const.DEV_SERIAL])
+            # Every probe in service that isn't reporting, by its issue id.
+            silent = {
+                offline_issue_id(entry_id, key): d
                 for d in active
-                if d not in fresh
+                if d not in fresh and (key := keys.get(d[const.DEV_SERIAL])) is not None
             }
-            for device in [] if delayed else offline:
-                ir.async_create_issue(
-                    self.hass,
-                    const.DOMAIN,
-                    offline_issue_id(entry_id, device[const.DEV_SERIAL]),
-                    is_fixable=False,
-                    is_persistent=True,
-                    severity=ir.IssueSeverity.WARNING,
-                    translation_key=PROBE_OFFLINE,
-                    translation_placeholders={
-                        "name": device[const.DEV_NAME],
-                        "serial": device[const.DEV_SERIAL],
-                        "hours": str(hours),
-                    },
-                    learn_more_url=TROUBLESHOOTING_URL,
-                )
+            wanted = set(silent)
+            for issue_id, device in [] if delayed else silent.items():
+                # With no reading to judge it by, only a probe that had the
+                # issue before the restart gets it back.
+                if (
+                    device in offline
+                    or registry.async_get_issue(const.DOMAIN, issue_id) is not None
+                ):
+                    create_offline_issue(
+                        self.hass,
+                        entry_id,
+                        keys[device[const.DEV_SERIAL]],
+                        device,
+                        hours,
+                    )
         # Reporting, inactive, disabled and removed probes and, under the
         # entry-wide issue, every probe drop their offline issues.
         prefix = offline_issue_id(entry_id, "")
@@ -594,18 +683,14 @@ class GeoDropsCoordinator(DataUpdateCoordinator[dict[int, DeviceReading]]):
             stale = age is not None and classify_staleness(age, warn, skip) != "ok"
             if stale and device_id not in self._stale:
                 self._stale.add(device_id)
+                # The name only: logs get pasted into public issues, and a
+                # serial is enough to read the probe's data.
                 _LOGGER.warning(
-                    "Probe %s (%s) has not reported for %.1f hours "
-                    "(warn after %s hours)",
+                    "Probe %s has not reported for %.1f hours (warn after %s hours)",
                     device[const.DEV_NAME],
-                    device[const.DEV_SERIAL],
                     age,
                     warn,
                 )
             elif not stale and device_id in self._stale and age is not None:
                 self._stale.discard(device_id)
-                _LOGGER.info(
-                    "Probe %s (%s) is reporting again",
-                    device[const.DEV_NAME],
-                    device[const.DEV_SERIAL],
-                )
+                _LOGGER.info("Probe %s is reporting again", device[const.DEV_NAME])

@@ -77,7 +77,7 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 | Rule | Status | Notes |
 | --- | --- | --- |
 | devices | Done | One device per probe with serial and model. |
-| diagnostics | Done | `diagnostics.py`. The key and project id are redacted, including from the last error. Probe serials, GeoDrops device ids, names and areas are redacted too, serials and device ids also from the last error, since the public table can be read with a serial or device id; probes are listed as `probe_1`, `probe_2`, ... |
+| diagnostics | Done | `diagnostics.py`. The key and project id are redacted, including from the last error. Probe serials, GeoDrops device ids, names and areas are redacted too, serials and device ids also from the last error, since the public table can be read with a serial or device id; probes are listed as `probe_1`, `probe_2`, ... Home Assistant adds the integration's repair issues to the download, so per-probe issue ids end in the probe's Home Assistant device id, not its serial, and no issue that names a probe is persistent (a persistent issue's placeholders are exported too). |
 | discovery | Exempt | Cloud data source; nothing to discover on the network. |
 | discovery-update-info | Exempt | Same. |
 | docs-data-update | Done | README "Polling and cost", "Advanced Options" and the availability rules under "Sensors". |
@@ -95,7 +95,7 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 | exception-translations | Done | `exceptions` in `strings.json`; every raised HA exception uses a translation key. |
 | icon-translations | Done | `icons.json` with state icons. |
 | reconfiguration-flow | Done | |
-| repair-issues | Done | A non-transient 403 raises an `access_denied` repair, cleared by the next successful poll or on entry removal. A probe whose nextAction has `ATT_DW_NEW` or `DW_RENEW` raises a per-probe `max_moisture_required` or `max_moisture_recalibration` repair, cleared when the code goes, the probe is removed, or the entry is removed. A probe silent past "Offline alert after" raises `probe_offline`, or one entry-wide `data_delayed` when two or more active probes are all silent; a probe whose batteries need replacing now raises `battery_replace`. Each clears when the cause goes, and inactive, disabled or removed probes drop theirs. |
+| repair-issues | Done | A non-transient 403 raises an `access_denied` repair, cleared by the next successful poll or on entry removal. A probe whose nextAction has `ATT_DW_NEW` or `DW_RENEW` raises a per-probe `max_moisture_required` or `max_moisture_recalibration` repair, cleared when the code goes, the probe is removed, or the entry is removed. A probe silent past "Offline alert after" raises `probe_offline`, or one entry-wide `data_delayed` when two or more active probes are all silent; a probe whose batteries need replacing now raises `battery_replace`. Each clears when the cause goes, and inactive, disabled or removed probes drop theirs. `probe_offline` survives a restart without being persistent: Home Assistant keeps its id, and the first poll shows it again for a probe that returns no reading. |
 | stale-devices | Done | Options-flow removal, plus `async_remove_config_entry_device` for the device page. |
 
 ## Platinum

@@ -1,6 +1,10 @@
 """Test helpers shared across the GeoDrops tests."""
 
+import dataclasses
 from unittest.mock import AsyncMock, patch
+
+from custom_components.geodrops import const
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 
 class FakeGeoDropsClient:
@@ -42,3 +46,43 @@ def patch_client(method, **kwargs):
 def patch_client_init(error):
     """Make creating a client raise `error` (an unusable key)."""
     return patch.object(FakeGeoDropsClient, "init_error", error)
+
+
+def add_probe_devices(hass, entry):
+    """Give each configured probe its Home Assistant device, as the platforms do."""
+    registry = dr.async_get(hass)
+    for device in entry.options[const.CONF_DEVICES]:
+        registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(const.DOMAIN, device[const.DEV_SERIAL])},
+        )
+
+
+def probe_issue_id(hass, entry, key, serial):
+    """Return a probe's repair issue id, which ends in its Home Assistant device id."""
+    (device,) = [
+        d
+        for d in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+        if (const.DOMAIN, serial) in d.identifiers
+    ]
+    return f"{key}_{entry.entry_id}_{device.id}"
+
+
+def restart_issue_registry(hass):
+    """Leave the repairs as a restart does.
+
+    Home Assistant stores only the id of a non-persistent issue, and loads it
+    inactive (hidden) until its integration creates it again.
+    """
+    registry = ir.async_get(hass)
+    for key, issue in list(registry.issues.items()):
+        if not issue.is_persistent:
+            registry.issues[key] = dataclasses.replace(
+                issue,
+                active=False,
+                is_fixable=None,
+                learn_more_url=None,
+                severity=None,
+                translation_key=None,
+                translation_placeholders=None,
+            )
