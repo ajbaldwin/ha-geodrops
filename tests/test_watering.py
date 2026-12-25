@@ -14,7 +14,7 @@ from custom_components.geodrops import const
 from custom_components.geodrops.sensor import Watering
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
-from tests.common import patch_client
+from tests.common import patch_client, probe_entry
 
 LAST = "sensor.front_last_detected_watering"
 CONFIDENCE = "sensor.front_watering_confidence"
@@ -45,16 +45,7 @@ def _reading(confidence=None, at=None):
 
 
 async def _setup(hass: HomeAssistant, reading: DeviceReading) -> MockConfigEntry:
-    entry = MockConfigEntry(
-        domain=const.DOMAIN,
-        unique_id="p",
-        data={const.CONF_PROJECT_ID: "p", const.CONF_CREDENTIALS_JSON: '{"type":"x"}'},
-        options={
-            const.CONF_DEVICES: [
-                {"serial": "AAA111", "device_id": 1001, "name": "Front"}
-            ]
-        },
-    )
+    entry = probe_entry()
     entry.add_to_hass(hass)
     with patch_client("fetch_latest", return_value={1001: reading}):
         assert await hass.config_entries.async_setup(entry.entry_id)

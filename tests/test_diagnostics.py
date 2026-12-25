@@ -3,7 +3,6 @@ import json
 from unittest.mock import MagicMock
 
 from aiogeodrops import BatteryPoint, DeviceReading, GeoDropsQueryError
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.geodrops import const
 from custom_components.geodrops.diagnostics import async_get_config_entry_diagnostics
@@ -11,7 +10,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.json import json_dumps
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from tests.common import patch_client
+from tests.common import BACK, FRONT, patch_client, probe_entry
 
 READ_AT = datetime(2026, 9, 29, 6, 0, tzinfo=UTC)
 
@@ -39,21 +38,14 @@ def _reading():
     )
 
 
-async def _setup(hass, credentials='{"private_key":"secret"}', history=None):
-    entry = MockConfigEntry(
-        domain=const.DOMAIN,
-        unique_id="my-project",
-        data={
-            const.CONF_PROJECT_ID: "my-project",
-            const.CONF_CREDENTIALS_JSON: credentials,
-        },
-        options={
-            const.CONF_DEVICES: [
-                {"serial": "AAA111", "device_id": 1001, "name": "Front"},
-                {"serial": "BBB222", "device_id": 1002, "name": "Back"},
-            ]
-        },
-    )
+async def _setup(
+    hass,
+    credentials='{"private_key":"secret"}',
+    history=None,
+    probes=(FRONT, BACK),
+    options=None,
+):
+    entry = probe_entry(*probes, project="my-project", key=credentials, options=options)
     entry.add_to_hass(hass)
     with (
         patch_client("fetch_latest", return_value={1001: _reading()}),
@@ -85,50 +77,78 @@ async def test_diagnostics_redact_the_key_and_project(hass):
 async def test_diagnostics_redact_probe_identifiers(hass):
     # GeoDrops' table is public, so a serial or device id is enough to read a
     # probe's data; names and areas describe the user's home.
+    # Subentries spec criterion 11: a subentry's title is the probe's name and
+    # its unique id the serial, so both are redacted with the rest.
     entry = await _setup(hass)
     diag = await async_get_config_entry_diagnostics(hass, entry)
 
-    assert diag["entry"]["options"] == {
-        const.CONF_DEVICES: [
-            {
-                "serial": "**REDACTED**",
-                "device_id": "**REDACTED**",
-                "name": "**REDACTED**",
-            },
-            {
-                "serial": "**REDACTED**",
-                "device_id": "**REDACTED**",
-                "name": "**REDACTED**",
-            },
-        ]
+    redacted = {
+        "subentry_type": "probe",
+        "title": "**REDACTED**",
+        "unique_id": "**REDACTED**",
+        "data": {"device_id": "**REDACTED**"},
     }
+    assert diag["entry"]["subentries"] == [redacted, redacted]
+    assert diag["entry"]["options"] == {}
     assert list(diag["probes"]) == ["probe_1", "probe_2"]
     text = json_dumps(diag)
     for identifier in ("AAA111", "BBB222", "1001", "1002", "Front", "Back"):
         assert identifier not in text
+    # Nor does a subentry's own id get in: probes are told apart by position.
+    for subentry_id in entry.subentries:
+        assert subentry_id not in text
+
+
+async def test_diagnostics_list_probes_in_subentry_order(hass):
+    # Subentries spec criterion 11: probe_1 is the first subentry, and so on.
+    entry = await _setup(hass, probes=(BACK, FRONT))
+    with patch_client("fetch_latest", return_value={1001: _reading()}):
+        await entry.runtime_data.async_refresh()
+    probes = (await async_get_config_entry_diagnostics(hass, entry))["probes"]
+
+    assert list(probes) == ["probe_1", "probe_2"]
+    assert probes["probe_1"]["reading"] is None  # Back, which has no reading
+    assert probes["probe_2"]["reading"]["moisture_pct"] == 42.0  # Front
 
 
 async def test_diagnostics_keep_probe_settings_that_identify_nothing(hass):
-    entry = await _setup(hass)
-    hass.config_entries.async_update_entry(
-        entry,
-        options={
-            const.CONF_LOOKBACK_HOURS: 24,
-            const.CONF_DEVICES: [
-                {
-                    "serial": "AAA111",
-                    "device_id": 1001,
-                    "name": "Front",
-                    "area_id": "garden",
-                    "active": False,
-                },
-            ],
-        },
+    entry = await _setup(
+        hass,
+        probes=({**FRONT, "area_id": "garden", "active": False},),
+        options={const.CONF_LOOKBACK_HOURS: 24},
     )
     diag = await async_get_config_entry_diagnostics(hass, entry)
 
+    assert diag["entry"]["options"] == {const.CONF_LOOKBACK_HOURS: 24}
+    assert diag["entry"]["subentries"] == [
+        {
+            "subentry_type": "probe",
+            "title": "**REDACTED**",
+            "unique_id": "**REDACTED**",
+            "data": {
+                "device_id": "**REDACTED**",
+                "area_id": "**REDACTED**",
+                "active": False,
+            },
+        }
+    ]
+    assert "garden" not in json_dumps(diag)
+
+
+async def test_diagnostics_redact_probes_left_in_the_options(hass):
+    # Subentries spec criterion 11: an older release, loaded against this
+    # entry, can have written probes back to the options. They stay redacted.
+    leftover = {
+        "serial": "CCC333",
+        "device_id": 1003,
+        "name": "Side",
+        "area_id": "garden",
+        "active": False,
+    }
+    entry = await _setup(hass, options={const.CONF_DEVICES: [leftover]})
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+
     assert diag["entry"]["options"] == {
-        const.CONF_LOOKBACK_HOURS: 24,
         const.CONF_DEVICES: [
             {
                 "serial": "**REDACTED**",
@@ -136,9 +156,14 @@ async def test_diagnostics_keep_probe_settings_that_identify_nothing(hass):
                 "name": "**REDACTED**",
                 "area_id": "**REDACTED**",
                 "active": False,
-            },
-        ],
+            }
+        ]
     }
+    text = json_dumps(diag)
+    for identifier in ("CCC333", "1003", "Side", "garden"):
+        assert identifier not in text
+    # Leftovers are not probes: only the subentries are.
+    assert list(diag["probes"]) == ["probe_1", "probe_2"]
 
 
 async def test_diagnostics_show_each_probes_last_reading(hass):
@@ -256,23 +281,15 @@ async def test_the_download_names_no_probe_with_open_repairs(hass, hass_client):
     # Spec criterion 6. Home Assistant adds the integration's repair issues to
     # the download itself, so this goes through its view, not our function.
     assert await async_setup_component(hass, "diagnostics", {})
-    entry = MockConfigEntry(
-        domain=const.DOMAIN,
-        unique_id="my-project",
-        data={
-            const.CONF_PROJECT_ID: "my-project",
-            const.CONF_CREDENTIALS_JSON: '{"private_key":"secret"}',
+    entry = probe_entry(
+        {
+            "serial": "ZQX987",
+            "device_id": 7654321,
+            "name": "Frontlawn",
+            "area_id": "sidegarden",
         },
-        options={
-            const.CONF_DEVICES: [
-                {
-                    "serial": "ZQX987",
-                    "device_id": 7654321,
-                    "name": "Frontlawn",
-                    "area_id": "sidegarden",
-                }
-            ]
-        },
+        project="my-project",
+        key='{"private_key":"secret"}',
     )
     entry.add_to_hass(hass)
     now = dt_util.utcnow()
