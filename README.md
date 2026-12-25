@@ -44,6 +44,71 @@ soil sensor is supported.
 You need a Google Cloud Platform (GCP) project of your own — this is where
 your queries run and are billed, not where the data lives.
 
+Either way of setting it up ends with one JSON key file, which is all the
+config flow asks for: the `gcloud` commands below, or the same steps by hand
+in the console.
+
+### Quick setup with gcloud
+
+Open [Cloud Shell](https://shell.cloud.google.com/), or any terminal where
+`gcloud` is installed and signed in. Change `PROJECT_ID` on the first line,
+then paste the whole block. Project IDs are unique across all of Google Cloud,
+so `my-ha-bigquery` itself is almost certainly taken; pick your own, or use
+the ID of a project you already have. To reuse a project, copy its ID
+exactly: a mistyped ID creates a new project instead.
+
+```bash
+PROJECT_ID=my-ha-bigquery
+SA_NAME=home-assistant-bigquery
+KEY_FILE=geodrops-key.json
+SA_EMAIL="$SA_NAME@$PROJECT_ID.iam.gserviceaccount.com"
+
+{ gcloud projects describe "$PROJECT_ID" >/dev/null 2>&1 ||
+    gcloud projects create "$PROJECT_ID"; } &&
+  gcloud services enable iam.googleapis.com bigquery.googleapis.com \
+    --project "$PROJECT_ID" &&
+  { gcloud iam service-accounts describe "$SA_EMAIL" \
+      --project "$PROJECT_ID" >/dev/null 2>&1 ||
+    gcloud iam service-accounts create "$SA_NAME" --project "$PROJECT_ID" \
+      --display-name "Home Assistant GeoDrops"; } &&
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+    --member "serviceAccount:$SA_EMAIL" --role roles/bigquery.jobUser \
+    --condition=None --quiet >/dev/null &&
+  gcloud iam service-accounts keys create "$KEY_FILE" --iam-account "$SA_EMAIL"
+```
+
+The block creates the project and the service account only if they don't
+exist yet, enables the IAM and BigQuery APIs, grants the service account
+`roles/bigquery.jobUser` on your project and nothing else, and then writes one
+JSON key to `geodrops-key.json`. It never prints the key. If a step fails, the
+rest don't run. Pasting it again is safe: only the last command, which creates
+the key, does something new each time. If a step says the service account
+doesn't exist just after it was created, wait a minute and paste the block
+again.
+
+Then get the key to the device you use Home Assistant on, and clean up:
+
+1. In Cloud Shell, run `cloudshell download "$KEY_FILE"` to download the file.
+   (On your own computer the file is already in the current directory.)
+2. Upload it in the config flow (see [Configuration](#configuration)).
+3. Once setup succeeds, delete both copies: `rm "$KEY_FILE"` in Cloud Shell,
+   and the downloaded file on your device. Home Assistant keeps its own copy
+   in the config entry.
+
+Each run of the last command adds a key, and Google allows 10 per service
+account. To see the keys you created, run
+`gcloud iam service-accounts keys list --iam-account "$SA_EMAIL" --managed-by=user`.
+The one Home Assistant holds is the one created when you last ran the block
+or last rotated the key, so go by the creation times. Remove an older one
+with
+`gcloud iam service-accounts keys delete KEY_ID --iam-account "$SA_EMAIL"`.
+Deleting the key in use stops polling until you give Home Assistant a new
+one (see
+[Rotating the key or changing project](#rotating-the-key-or-changing-project)).
+In a new shell, paste the four variable lines first.
+
+### Console steps
+
 Follow the GeoDrops community walkthrough (with screenshots),
 [Integrating GeoDrops soil moisture sensors with Home Assistant](https://geodrops.discourse.group/t/integrating-geodrops-soil-moisture-sensors-with-home-assistant/280#p-953-step-by-step-setup-5), or the
 self-contained steps below. If that link ever moves, search the
@@ -51,7 +116,6 @@ self-contained steps below. If that link ever moves, search the
 
 1. **Create (or reuse) a GCP project** at the
    [GCP Console](https://console.cloud.google.com/) — e.g. `my-ha-bigquery`.
-   Note its **project ID** (you enter it during setup).
 2. **Enable the BigQuery API** on that project: APIs & Services → Library →
    search "BigQuery API" → **Enable**.
 3. **Create a service account**: IAM & Admin → Service Accounts →
@@ -63,10 +127,10 @@ self-contained steps below. If that link ever moves, search the
    dataset.)*
 5. **Create and download a JSON key**: on the service account → Keys → Add key
    → Create new key → **JSON**.
-6. **Paste the key's contents into the config flow** at setup (see
-   *Configuration* below). Unlike the older MQTT bridge, this integration does
-   **not** need the file placed in `/config`; Home Assistant stores it in its
-   config entry. Then **delete the downloaded key file**.
+6. **Upload the key file in the config flow** at setup, or paste its contents
+   (see *Configuration* below). Unlike the older MQTT bridge, this integration
+   does **not** need the file placed in `/config`; Home Assistant stores it in
+   its config entry. Then **delete the downloaded key file**.
 
 **Keeping the key safe.** Home Assistant stores config entries unencrypted,
 in `/config/.storage/core.config_entries`, and that file is included in
@@ -77,8 +141,16 @@ a custom quota in the GCP Console: IAM & Admin → Quotas, BigQuery API,
 *Query usage per day*. About 30 GiB matches BigQuery's free tier of 1 TiB a
 month, which this integration stays well within (see
 [Polling and cost](#polling-and-cost)). If a key may
-have leaked, delete it on the service account's Keys tab and paste a new one
-through **Reconfigure**.
+have leaked, delete it on the service account's Keys tab and give Home
+Assistant a new one through **Reconfigure**.
+
+A key file you upload is held in Home Assistant's temporary directory, which
+only Home Assistant's own user can read, until you submit the form; it is
+deleted then, whether or not the key is accepted. If you choose a file and
+close the dialog without submitting, that copy stays there until Home
+Assistant next stops cleanly. After a crash or power loss it stays until Home
+Assistant recreates its upload directory, on the first upload after it starts
+again, or until the system's temporary directory is cleared.
 
 You do **not** need to request access to GeoDrops' data or add any
 reader/viewer grant on the `db_public` dataset — GeoDrops publishes it as a
@@ -127,11 +199,14 @@ you're on.
 
 The config flow is two steps:
 
-1. **Credentials.** Paste the full contents of your service-account JSON key
-   into the "Service-account JSON" field, and enter your GCP **project id**
-   (e.g. `your-gcp-project-id` — this is your own project from the
-   prerequisites above, not GeoDrops'). Home Assistant validates the
-   credentials by making a real BigQuery call before letting you continue.
+1. **Credentials.** Upload your service-account JSON key file, or paste its
+   full contents into the field below the upload; use one, not both. Leave
+   **GCP project id** blank: the key names the project it was made in, and
+   the queries run and are billed there. Fill it in only to bill a different
+   project of your own, where the service account then needs BigQuery Job
+   User. Home Assistant validates the key by making a real BigQuery call
+   before letting you continue. If that fails, fix the cause and submit
+   again; you don't have to choose the file again.
 2. **Add a probe.** Enter the probe's **serial number** exactly as shown in
    the GeoDrops app (e.g. `AAA111`) and a friendly name. The integration
    looks up recent readings for that serial to confirm it exists and has
@@ -161,16 +236,20 @@ Saving them reloads the integration.
 
 ### Rotating the key or changing project
 
-To paste a new service-account key or switch GCP projects, open the
+To replace the service-account key or switch GCP projects, open the
 integration's menu (Settings → Devices & Services → GeoDrops → ⋮) and choose
-**Reconfigure**. Leave the key field blank to keep the current key. Your
-probes and settings are kept.
+**Reconfigure**. Upload or paste the new key, or leave both key fields empty
+to keep the current one. A blank project id means the project of the key in
+use, so a key made in another project moves the queries there. The project id
+is filled in for you only if you typed one in before; clear it to go back to
+the key's own project. Your probes and settings are kept.
 
 If Google stops accepting the stored key (because it was deleted or revoked,
 or its service account was disabled), Home Assistant stops polling and flags
 GeoDrops as needing re-authentication on the Devices & Services page. Click
 **Reconfigure** on it, then create a new JSON key for the service account and
-paste it in to get polling going again. Permission errors (for
+upload or paste it to get polling going again. The project stays the same.
+Permission errors (for
 example, a missing BigQuery Job User role) don't trigger this. Home Assistant
 keeps retrying those, and polling recovers on its own once you fix the role
 in GCP.
@@ -404,12 +483,28 @@ last 7 days.
 BigQuery"** repair (Settings → System → Repairs). Google refused the query.
 Check that:
 
-1. The project id is your own GCP project, not GeoDrops'.
+1. The project is right. Queries run in the key's own project unless you
+   filled in a project id; if you did, it must be your own GCP project, not
+   GeoDrops'.
 2. The BigQuery API is enabled on that project.
-3. The service account has **BigQuery Job User** on that project.
+3. The service account has **BigQuery Job User** on that project. A role
+   granted moments ago can take a few minutes to work: during setup, wait
+   and submit again.
 
 GeoDrops keeps retrying, and the repair clears itself on the first query that
 succeeds.
+
+**"That is not a service-account JSON key"** during setup. Use the key file
+exactly as Google Cloud gave it to you: a `.json` file of a few kilobytes. If you
+pasted it, upload the file instead; pasted text is easily cut short. **"This
+key does not name a project"** means the key has no `project_id`; enter your
+GCP project id in the form.
+
+**Google Cloud refuses to create a key.** Projects that belong to an
+organisation (work or school accounts) can block service-account keys by
+policy (`iam.disableServiceAccountKeyCreation`). This integration needs a
+key, so use a project where keys are allowed, such as one under a personal
+Google account, or ask your administrator.
 
 **A "needs its max-moisture calibration" or "max-moisture calibration has
 expired" repair** (Settings → System → Repairs). GeoDrops wants the

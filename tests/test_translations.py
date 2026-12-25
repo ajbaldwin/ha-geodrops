@@ -163,6 +163,24 @@ def test_options_strings_are_only_the_advanced_options():
         assert gone not in text
 
 
+def test_every_credential_step_error_has_text():
+    # Spec criterion 13: the errors the credential steps can show (criterion 4
+    # and the spec's edge cases) each need text
+    errors = _load("strings.json")["config"]["error"]
+    expected = {
+        "key_required",
+        "key_both",
+        "project_required",
+        "upload_missing",
+        "invalid_credentials",
+        "invalid_auth",
+        "cannot_connect",
+        "unknown",
+    }
+    assert expected - set(errors) == set()
+    assert all(errors[key] for key in expected & set(errors))
+
+
 def test_switch_translations_and_icons_match_descriptions():
     strings = _load("strings.json")["entity"]["switch"]
     icons = _load("icons.json")["entity"]["switch"]

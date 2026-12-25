@@ -55,7 +55,7 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 | runtime-data | Done | `GeoDropsConfigEntry = ConfigEntry[GeoDropsCoordinator]`, used in every entry-typed signature, including `async_get_options_flow`. |
 | test-before-configure | Done | `validate_access` runs a real zero-byte query. |
 | test-before-setup | Done | `async_config_entry_first_refresh`; bad key raises `ConfigEntryAuthFailed`. |
-| unique-config-entry | Done | Unique ID is the GCP project ID. |
+| unique-config-entry | Done | Unique ID is the GCP project the queries bill to: the key's own project, unless the user types another. |
 
 ## Silver
 
@@ -64,12 +64,12 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 | action-exceptions | Exempt | No integration services. The Active switch's on and off only update the entry's options and can't fail. |
 | config-entry-unloading | Done | Unloads the platforms and removes the device-registry listener. The client uses Home Assistant's shared HTTP session, so there is nothing to close. |
 | docs-configuration-parameters | Done | README "Advanced Options" table. |
-| docs-installation-parameters | Done | Project ID and JSON key are described. |
+| docs-installation-parameters | Done | The JSON key (uploaded or pasted) and the optional project ID are described. |
 | entity-unavailable | Done | Per-probe `available` from staleness and expiry. |
 | integration-owner | Done | `@ajbaldwin`. |
 | log-when-unavailable | Done | Coordinator logs failures once; staleness logs once per episode. |
 | parallel-updates | Done | `PARALLEL_UPDATES = 0` in `sensor.py`, `binary_sensor.py` and `switch.py`; the coordinator does all fetching. |
-| reauthentication-flow | Done | `reauth_confirm`. |
+| reauthentication-flow | Done | `reauth_confirm`; takes the new key as an upload or pasted, and keeps the entry's project. |
 | test-coverage | Done | 100 %, enforced in CI with `--cov-fail-under=100`. |
 
 ## Gold
@@ -94,7 +94,7 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 | entity-translations | Done | |
 | exception-translations | Done | `exceptions` in `strings.json`; every raised HA exception uses a translation key. |
 | icon-translations | Done | `icons.json` with state icons. |
-| reconfiguration-flow | Done | |
+| reconfiguration-flow | Done | Rotates the key (upload or paste) and/or changes the project. |
 | repair-issues | Done | A non-transient 403 raises an `access_denied` repair, cleared by the next successful poll or on entry removal. A probe whose nextAction has `ATT_DW_NEW` or `DW_RENEW` raises a per-probe `max_moisture_required` or `max_moisture_recalibration` repair, cleared when the code goes, the probe is removed, or the entry is removed. A probe silent past "Offline alert after" raises `probe_offline`, or one entry-wide `data_delayed` when two or more active probes are all silent; a probe whose batteries need replacing now raises `battery_replace`. Each clears when the cause goes, and inactive, disabled or removed probes drop theirs. `probe_offline` survives a restart without being persistent: Home Assistant keeps its id, and the first poll shows it again for a probe that returns no reading. |
 | stale-devices | Done | Options-flow removal, plus `async_remove_config_entry_device` for the device page. |
 
