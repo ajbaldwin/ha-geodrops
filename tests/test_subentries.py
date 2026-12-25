@@ -476,6 +476,29 @@ async def test_a_change_after_an_active_toggle_still_reloads_only_once(hass, fet
     assert fetch.await_count == 2
 
 
+async def test_a_change_made_during_setup_is_applied(hass, fetch):
+    # The first poll takes a moment. Settings saved meanwhile must not wait
+    # for the next restart.
+    entry = probe_entry()
+    entry.add_to_hass(hass)
+    answer = fetch.side_effect
+
+    async def _save_settings_then_answer(ids, lookback_hours):
+        if fetch.await_count == 1:
+            hass.config_entries.async_update_entry(
+                entry, options={const.CONF_SCAN_INTERVAL: 30}
+            )
+        return await answer(ids, lookback_hours)
+
+    fetch.side_effect = _save_settings_then_answer
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert fetch.await_count == 2
+    assert entry.runtime_data.update_interval == timedelta(minutes=30)
+
+
 # --- The credential steps reload once too ------------------------------------------
 
 

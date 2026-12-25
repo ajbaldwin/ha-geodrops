@@ -73,39 +73,56 @@
       "reconfigure_successful": "GeoDrops was reconfigured."
     }
   },
+  "config_subentries": {
+    "probe": {
+      "entry_type": "Probe",
+      "initiate_flow": {
+        "user": "Add probe",
+        "reconfigure": "Rename probe"
+      },
+      "step": {
+        "user": {
+          "title": "Add a GeoDrops probe",
+          "description": "Enter the serial from the GeoDrops app (for example AAA111) and a friendly name.",
+          "data": {
+            "serial": "Device serial (mfgSn)",
+            "name": "Friendly name",
+            "area_id": "Area (optional)"
+          },
+          "data_description": {
+            "serial": "The probe's serial number as shown in the GeoDrops app. It must have reported in the last week.",
+            "name": "The name of the probe's device in Home Assistant.",
+            "area_id": "The area to put the new device in. You can change it later on the device page."
+          }
+        },
+        "reconfigure": {
+          "title": "Rename a probe",
+          "description": "Give the probe a new name. Its entity ids, history, area and Active switch stay as they are.",
+          "data": {
+            "name": "Friendly name"
+          },
+          "data_description": {
+            "name": "The name of the probe's device in Home Assistant. A name you gave the device on its own page still takes priority."
+          }
+        }
+      },
+      "error": {
+        "cannot_connect": "Could not query BigQuery.",
+        "device_not_found": "No readings found for that serial in the last 7 days. Check the serial.",
+        "duplicate_device": "That serial is already configured.",
+        "invalid_auth": "Google rejected the stored service-account key. Update it via the integration's Reconfigure option, then try again.",
+        "invalid_credentials": "The stored service-account JSON could not be parsed. Upload or paste a new key via the integration's Reconfigure option, then try again.",
+        "name_required": "Enter a name.",
+        "unknown": "Unexpected error. Check the Home Assistant log for details."
+      },
+      "abort": {
+        "already_configured": "That serial is already configured.",
+        "reconfigure_successful": "The probe was renamed."
+      }
+    }
+  },
   "options": {
     "step": {
-      "init": {
-        "title": "GeoDrops options",
-        "menu_options": {
-          "add_device": "Add a probe",
-          "remove_device": "Remove a probe",
-          "settings": "Advanced Options"
-        }
-      },
-      "add_device": {
-        "title": "Add a GeoDrops probe",
-        "description": "Enter the serial from the GeoDrops app (for example AAA111) and a friendly name.",
-        "data": {
-          "serial": "Device serial (mfgSn)",
-          "name": "Friendly name",
-          "area_id": "Area (optional)"
-        },
-        "data_description": {
-          "serial": "The probe's serial number as shown in the GeoDrops app. It must have reported in the last week.",
-          "name": "The name of the probe's device in Home Assistant.",
-          "area_id": "The area to put the new device in. You can change it later on the device page."
-        }
-      },
-      "remove_device": {
-        "title": "Remove a probe",
-        "data": {
-          "device": "Probe to remove"
-        },
-        "data_description": {
-          "device": "The probe to stop reading. Its device and entities are removed from Home Assistant."
-        }
-      },
       "settings": {
         "title": "Advanced Options",
         "data": {
@@ -127,17 +144,8 @@
       }
     },
     "error": {
-      "cannot_connect": "Could not query BigQuery.",
-      "device_not_found": "No readings found for that serial in the last 7 days. Check the serial.",
-      "duplicate_device": "That serial is already configured.",
-      "invalid_auth": "Google rejected the stored service-account key. Update it via the integration's Reconfigure option, then try again.",
-      "invalid_credentials": "The stored service-account JSON could not be parsed. Upload or paste a new key via the integration's Reconfigure option, then try again.",
       "warn_above_skip": "Must not be more than \"Mark unavailable after\".",
-      "expire_below_interval": "Must be longer than the poll interval, or sensors go unavailable between polls.",
-      "unknown": "Unexpected error. Check the Home Assistant log for details."
-    },
-    "abort": {
-      "no_devices": "There are no probes to remove."
+      "expire_below_interval": "Must be longer than the poll interval, or sensors go unavailable between polls."
     }
   },
   "exceptions": {
