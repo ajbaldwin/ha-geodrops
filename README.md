@@ -11,7 +11,8 @@ BigQuery, so it needs a Google key of your own. The steps below create one.
 
 - GeoDrops probes that show readings in the GeoDrops app, and their serial
   numbers
-- A Google account, for a Google Cloud project and its key file
+- A Google account, for a Google Cloud project and its key file. **This is free
+  and doesn't require a credit card.**
 - Home Assistant 2026.3 or later
 
 ## Setup
@@ -32,8 +33,8 @@ To add more probes, choose **Add probe** on the integration's page.
 
 ### Create your Google key
 
-Pick one way. Both give you a JSON key file. You don't need to ask GeoDrops for
-access.
+Pick one way. Both give you a JSON key file. **Neither requires a credit card or
+a billing account.** You don't need to ask GeoDrops for access.
 
 #### Option 1: paste a script
 
@@ -93,9 +94,9 @@ Prefer screenshots? Follow the
 #### Keep the key safe
 
 Home Assistant stores the key unencrypted, and it is included in backups. Anyone
-who gets it can run queries billed to your project. You can
-[set a daily limit](https://github.com/ajbaldwin/ha-geodrops/blob/main/docs/google-key.md#limit-what-a-key-can-cost)
-to cap that cost.
+who gets it can run queries in your project. If your project has a billing
+account, [set a daily limit](https://github.com/ajbaldwin/ha-geodrops/blob/main/docs/google-key.md#limit-what-a-key-can-cost)
+to cap what that could cost.
 
 <!-- ha-marketplace:exclude-start -->
 ## Installation

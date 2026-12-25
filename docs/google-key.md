@@ -49,7 +49,10 @@ cleared.
 
 ## Limit what a key can cost
 
-Set a daily quota in the [GCP Console](https://console.cloud.google.com/): IAM
+If your project has no billing account, Google can't charge you. Queries stop
+once the month's free 1 TiB is used up.
+
+If it has one, set a daily quota in the [GCP Console](https://console.cloud.google.com/): IAM
 & Admin → Quotas, BigQuery API, *Query usage per day*. About 30 GiB a day
 matches BigQuery's free tier of 1 TiB a month.
 
