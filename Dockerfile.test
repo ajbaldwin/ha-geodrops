@@ -4,5 +4,12 @@ COPY requirements-dev.txt custom_components/geodrops/manifest.json ./
 # aiogeodrops comes from the manifest, so tests run against the version users get.
 RUN pip install --no-cache-dir -r requirements-dev.txt \
     $(python -c "import json; print(*json.load(open('manifest.json'))['requirements'])")
+# Home Assistant pins its other dependencies in a constraints file it ships.
+# Without it pip takes the newest release of each, which the pinned Home
+# Assistant's test fixtures may not support.
+RUN pip install --no-cache-dir \
+    -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')" \
+    -r requirements-dev.txt \
+    $(python -c "import json; print(*json.load(open('manifest.json'))['requirements'])")
 COPY . .
 CMD ["python", "-m", "pytest", "-v"]

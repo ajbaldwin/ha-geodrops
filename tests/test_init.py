@@ -27,7 +27,13 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.util import dt as dt_util
-from tests.common import FakeGeoDropsClient, patch_client, patch_client_init
+from tests.common import (
+    FakeGeoDropsClient,
+    add_probe_devices,
+    patch_client,
+    patch_client_init,
+    probe_issue_id,
+)
 
 
 def _reading(device_id=1001):
@@ -341,7 +347,7 @@ async def test_battery_status_and_repair_from_the_battery_trend(hass):
     assert state.state == "on"
     assert state.attributes["device_class"] == "battery"
     assert ir.async_get(hass).async_get_issue(
-        const.DOMAIN, f"battery_replace_{entry.entry_id}_AAA111"
+        const.DOMAIN, probe_issue_id(hass, entry, "battery_replace", "AAA111")
     )
 
 
@@ -382,7 +388,110 @@ async def test_upgrade_enables_battery_status_unless_the_user_disabled_it(hass):
     assert registry.async_get(ours).disabled_by is None
     assert registry.async_get(users).disabled_by is er.RegistryEntryDisabler.USER
     assert registry.async_get(other).disabled_by is er.RegistryEntryDisabler.INTEGRATION
-    assert (entry.version, entry.minor_version) == (1, 2)
+    assert (entry.version, entry.minor_version) == (1, 3)
+
+
+def _old_entry(hass):
+    """An entry from before per-probe repair ids ended in the device id."""
+    entry = MockConfigEntry(
+        domain=const.DOMAIN,
+        unique_id="p",
+        version=1,
+        minor_version=2,
+        data={const.CONF_PROJECT_ID: "p", const.CONF_CREDENTIALS_JSON: '{"type":"x"}'},
+        options={
+            const.CONF_DEVICES: [
+                {"serial": "AAA111", "device_id": 1001, "name": "Front"}
+            ]
+        },
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+def _old_issue(hass, issue_id, key, *, is_persistent=False):
+    ir.async_create_issue(
+        hass,
+        const.DOMAIN,
+        issue_id,
+        is_fixable=False,
+        is_persistent=is_persistent,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=key,
+        translation_placeholders={"name": "Front", "serial": "AAA111", "hours": "24"},
+    )
+
+
+async def test_upgrade_moves_an_offline_repair_to_its_new_id(hass):
+    # Spec criterion 4. The probe is silent past the lookback, so no poll
+    # would raise the repair again: the upgrade has to carry it over.
+    entry = _old_entry(hass)
+    add_probe_devices(hass, entry)
+    eid = entry.entry_id
+    _old_issue(hass, f"probe_offline_{eid}_AAA111", "probe_offline", is_persistent=True)
+    ir.async_ignore_issue(hass, const.DOMAIN, f"probe_offline_{eid}_AAA111", True)
+    _old_issue(hass, f"battery_replace_{eid}_AAA111", "battery_replace")
+    _old_issue(hass, f"max_moisture_required_{eid}_AAA111", "max_moisture_required")
+
+    with _patch_client(), _patch_fetch(return_value={}):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert (entry.version, entry.minor_version) == (1, 3)
+    new_id = probe_issue_id(hass, entry, "probe_offline", "AAA111")
+    assert _issues(hass) == [(const.DOMAIN, new_id)]
+    issue = ir.async_get(hass).async_get_issue(const.DOMAIN, new_id)
+    assert issue.active
+    assert not issue.is_persistent
+    assert issue.dismissed_version is not None  # still ignored
+    assert issue.translation_key == "probe_offline"
+    assert issue.translation_placeholders == {
+        "name": "Front",
+        "serial": "AAA111",
+        "hours": "24",
+    }
+
+
+async def test_upgrade_keeps_an_offline_repair_unignored(hass):
+    # Spec criterion 4: only an ignored repair stays ignored.
+    entry = _old_entry(hass)
+    add_probe_devices(hass, entry)
+    old_id = f"probe_offline_{entry.entry_id}_AAA111"
+    _old_issue(hass, old_id, "probe_offline", is_persistent=True)
+
+    with _patch_client(), _patch_fetch(return_value={}):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    new_id = probe_issue_id(hass, entry, "probe_offline", "AAA111")
+    assert _issues(hass) == [(const.DOMAIN, new_id)]
+    issue = ir.async_get(hass).async_get_issue(const.DOMAIN, new_id)
+    assert issue.dismissed_version is None
+
+
+async def test_upgrade_drops_the_old_repair_of_a_probe_without_a_device(hass):
+    # Spec criterion 4, edge: with no Home Assistant device there is no new id.
+    entry = _old_entry(hass)
+    old_id = f"probe_offline_{entry.entry_id}_AAA111"
+    _old_issue(hass, old_id, "probe_offline", is_persistent=True)
+
+    with _patch_client(), _patch_fetch(return_value={}):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert _issues(hass) == []
+    assert (entry.version, entry.minor_version) == (1, 3)
+
+
+async def test_new_probe_gets_its_repairs_during_setup(hass):
+    # Spec criterion 5. The probe's device doesn't exist at the first poll;
+    # the repair must not wait for the second.
+    entry = _entry(hass)
+    assert dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id) == []
+    await _setup_with(hass, entry, {1001: _max_moisture_reading()})
+    assert _issues(hass) == [
+        (const.DOMAIN, probe_issue_id(hass, entry, "max_moisture_required", "AAA111"))
+    ]
 
 
 async def test_entry_from_a_newer_version_is_not_loaded(hass):
@@ -469,7 +578,7 @@ async def test_max_moisture_code_raises_a_repair_until_it_clears(hass):
     entry = _entry(hass)
     await _setup_with(hass, entry, {1001: _max_moisture_reading()})
     issue = ir.async_get(hass).async_get_issue(
-        const.DOMAIN, f"max_moisture_required_{entry.entry_id}_AAA111"
+        const.DOMAIN, probe_issue_id(hass, entry, "max_moisture_required", "AAA111")
     )
     assert issue.translation_key == "max_moisture_required"
     assert issue.translation_placeholders == {"name": "Front", "serial": "AAA111"}
@@ -485,7 +594,10 @@ async def test_expired_calibration_raises_its_own_repair(hass):
     reading = replace(_reading(), next_action=frozenset({"DW_RENEW", "DW_M_LOW1"}))
     await _setup_with(hass, entry, {1001: reading})
     assert _issues(hass) == [
-        (const.DOMAIN, f"max_moisture_recalibration_{entry.entry_id}_AAA111")
+        (
+            const.DOMAIN,
+            probe_issue_id(hass, entry, "max_moisture_recalibration", "AAA111"),
+        )
     ]
     issue = ir.async_get(hass).async_get_issue(*_issues(hass)[0])
     assert issue.translation_key == "max_moisture_recalibration"
