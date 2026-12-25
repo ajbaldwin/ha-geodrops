@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 from aiogeodrops import DeviceReading
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -309,6 +309,22 @@ async def test_disabled_probe_is_not_polled_and_drops_its_repairs(hass):
     fetch = await _poll(hass, entry, {1002: _reading(1002)})
     fetch.assert_awaited_once_with([1002], const.DEFAULT_LOOKBACK_HOURS)
     assert entry.runtime_data.device_ids == [1002]
+    assert _issues(hass) == []
+
+
+async def test_disabling_a_probe_works_without_the_devices_config_entries(hass):
+    # Home Assistant 2027.10 removes DeviceEntry.config_entries.
+    entry = _two_probes(hass)
+    await _setup(hass, entry, {1001: _reading(1001, 30), 1002: _reading(1002)})
+    assert _issues(hass) == [probe_issue_id(hass, entry, "probe_offline", "AAA111")]
+    with patch.object(
+        dr.DeviceEntry,
+        "config_entries",
+        PropertyMock(side_effect=AttributeError("config_entries")),
+        create=True,
+    ):
+        _disable(hass, entry, "AAA111")
+        await hass.async_block_till_done()
     assert _issues(hass) == []
 
 

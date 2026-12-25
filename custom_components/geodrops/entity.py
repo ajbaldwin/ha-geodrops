@@ -35,19 +35,18 @@ class GeoDropsEntity(CoordinatorEntity[GeoDropsCoordinator]):
         self._device = device
         serial = device[const.DEV_SERIAL]
         self._attr_unique_id = f"{serial}_{description.key}"
-        device_info = DeviceInfo(
+        area_id = device.get(const.DEV_AREA)
+        area = (
+            ar.async_get(coordinator.hass).async_get_area(area_id) if area_id else None
+        )
+        self._attr_device_info = DeviceInfo(
             identifiers={(const.DOMAIN, serial)},
             name=device[const.DEV_NAME],
             manufacturer="GeoDrops",
             model="GeoDrops Droplet",
             serial_number=serial,
+            suggested_area=area.name if area else None,
         )
-        area_id = device.get(const.DEV_AREA)
-        if area_id:
-            area = ar.async_get(coordinator.hass).async_get_area(area_id)
-            if area is not None:
-                device_info["suggested_area"] = area.name
-        self._attr_device_info = device_info
 
     @property
     def _reading(self) -> DeviceReading | None:
