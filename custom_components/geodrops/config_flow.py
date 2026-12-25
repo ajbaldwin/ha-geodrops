@@ -102,27 +102,45 @@ def _project(user_input: dict[str, Any], credentials_json: str) -> str:
     raise _FlowError("project_required", const.CONF_PROJECT_ID)
 
 
-def _read_key_file(hass: HomeAssistant, file_id: str) -> str:
-    """Return the text of an uploaded key file. Raises _FlowError.
+def _read_key_file(hass: HomeAssistant, file_id: str) -> str | None:
+    """Return the text of an uploaded key file, or None if it can't be a key.
 
-    Blocking: call it in the executor. Home Assistant deletes the upload when
-    the `with` block ends, whatever happens inside it. The file is a
-    credential, so nothing here logs its path, its upload id or its contents,
-    or chains an exception that carries them.
+    Raises _FlowError when Home Assistant no longer has the upload or can't
+    read it. Blocking: call it in the executor. Home Assistant deletes the
+    upload when the `with` block ends, whatever happens inside it. The file is
+    a credential, so nothing here logs its path, its upload id or its
+    contents, or chains an exception that carries them.
     """
+    data: bytes | None = None
+    readable = True
     try:
         with process_uploaded_file(hass, file_id) as path:
-            # Check the size first: the upload itself may be up to 100 MB.
-            if path.stat().st_size > const.MAX_KEY_FILE_BYTES:
-                raise _FlowError("invalid_credentials")
-            data = path.read_bytes()
-    except ValueError, OSError:
-        # Home Assistant no longer has the upload, or it can't be read.
+            try:
+                # Check the size first: the upload itself may be up to 100 MB.
+                if path.stat().st_size <= const.MAX_KEY_FILE_BYTES:
+                    data = path.read_bytes()
+            except OSError:
+                readable = False
+    except ValueError:
+        # Home Assistant no longer has the upload.
         raise _FlowError("upload_missing") from None
+    except OSError:
+        # Only the delete at the end of the `with` block can raise here. The
+        # exception's text names the file, so it is left out.
+        _LOGGER.warning(
+            "Home Assistant could not delete an uploaded service-account key "
+            "file from its temporary directory. Restart Home Assistant, or "
+            "clear its temporary directory, to remove it"
+        )
+    if not readable:
+        raise _FlowError("upload_missing")
+    if data is None:
+        return None
     try:
-        return data.decode()
+        # A key saved with a byte-order mark is still a key.
+        return data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        raise _FlowError("invalid_credentials") from None
+        return None
 
 
 def _device_schema() -> vol.Schema:
@@ -235,10 +253,10 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
         """Start with no project or key; the user step sets them."""
         self._project_id = ""
         self._credentials_json = ""
-        # The last upload read, as (upload id, text). Reading an upload deletes
-        # it, and the form sends the same id again when it is resubmitted
-        # after an error.
-        self._upload: tuple[str, str] | None = None
+        # The last upload read, as (upload id, text), with None as the text of
+        # a file that can't be a key. Reading an upload deletes it, and the
+        # form sends the same id again when it is resubmitted after an error.
+        self._upload: tuple[str, str | None] | None = None
 
     async def _async_submitted_key(self, user_input: dict[str, Any]) -> str | None:
         """Return the key uploaded or pasted, or None for neither. Raises _FlowError.
@@ -253,7 +271,7 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
                 text = await self.hass.async_add_executor_job(
                     _read_key_file, self.hass, file_id
                 )
-                self._upload = (file_id, text.strip())
+                self._upload = (file_id, text and text.strip())
             if pasted:
                 # Picking one for the user could save a key they didn't mean.
                 raise _FlowError("key_both")
@@ -262,7 +280,7 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
             key = pasted
         else:
             return None
-        if _key_object(key) is None:
+        if key is None or _key_object(key) is None:
             raise _FlowError("invalid_credentials")
         return key
 

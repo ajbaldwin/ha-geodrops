@@ -54,7 +54,8 @@ Open [Cloud Shell](https://shell.cloud.google.com/), or any terminal where
 `gcloud` is installed and signed in. Change `PROJECT_ID` on the first line,
 then paste the whole block. Project IDs are unique across all of Google Cloud,
 so `my-ha-bigquery` itself is almost certainly taken; pick your own, or use
-the ID of a project you already have.
+the ID of a project you already have. To reuse a project, copy its ID
+exactly: a mistyped ID creates a new project instead.
 
 ```bash
 PROJECT_ID=my-ha-bigquery
@@ -64,7 +65,8 @@ SA_EMAIL="$SA_NAME@$PROJECT_ID.iam.gserviceaccount.com"
 
 { gcloud projects describe "$PROJECT_ID" >/dev/null 2>&1 ||
     gcloud projects create "$PROJECT_ID"; } &&
-  gcloud services enable bigquery.googleapis.com --project "$PROJECT_ID" &&
+  gcloud services enable iam.googleapis.com bigquery.googleapis.com \
+    --project "$PROJECT_ID" &&
   { gcloud iam service-accounts describe "$SA_EMAIL" \
       --project "$PROJECT_ID" >/dev/null 2>&1 ||
     gcloud iam service-accounts create "$SA_NAME" --project "$PROJECT_ID" \
@@ -76,7 +78,7 @@ SA_EMAIL="$SA_NAME@$PROJECT_ID.iam.gserviceaccount.com"
 ```
 
 The block creates the project and the service account only if they don't
-exist yet, enables the BigQuery API, grants the service account
+exist yet, enables the IAM and BigQuery APIs, grants the service account
 `roles/bigquery.jobUser` on your project and nothing else, and then writes one
 JSON key to `geodrops-key.json`. It never prints the key. If a step fails, the
 rest don't run. Pasting it again is safe: only the last command, which creates
@@ -94,10 +96,15 @@ Then get the key to the device you use Home Assistant on, and clean up:
    in the config entry.
 
 Each run of the last command adds a key, and Google allows 10 per service
-account. To see them, run
-`gcloud iam service-accounts keys list --iam-account "$SA_EMAIL"`, and remove
-one you no longer use with
+account. To see the keys you created, run
+`gcloud iam service-accounts keys list --iam-account "$SA_EMAIL" --managed-by=user`.
+The one Home Assistant holds is the one created when you last ran the block
+or last rotated the key, so go by the creation times. Remove an older one
+with
 `gcloud iam service-accounts keys delete KEY_ID --iam-account "$SA_EMAIL"`.
+Deleting the key in use stops polling until you give Home Assistant a new
+one (see
+[Rotating the key or changing project](#rotating-the-key-or-changing-project)).
 In a new shell, paste the four variable lines first.
 
 ### Console steps
@@ -141,7 +148,9 @@ A key file you upload is held in Home Assistant's temporary directory, which
 only Home Assistant's own user can read, until you submit the form; it is
 deleted then, whether or not the key is accepted. If you choose a file and
 close the dialog without submitting, that copy stays there until Home
-Assistant is restarted.
+Assistant next stops cleanly. After a crash or power loss it stays until Home
+Assistant recreates its upload directory, on the first upload after it starts
+again, or until the system's temporary directory is cleared.
 
 You do **not** need to request access to GeoDrops' data or add any
 reader/viewer grant on the `db_public` dataset — GeoDrops publishes it as a
@@ -479,7 +488,8 @@ Check that:
    GeoDrops'.
 2. The BigQuery API is enabled on that project.
 3. The service account has **BigQuery Job User** on that project. A role
-   granted moments ago can take a few minutes to work; submit the form again.
+   granted moments ago can take a few minutes to work: during setup, wait
+   and submit again.
 
 GeoDrops keeps retrying, and the repair clears itself on the first query that
 succeeds.

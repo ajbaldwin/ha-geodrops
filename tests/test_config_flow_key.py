@@ -4,13 +4,16 @@ Spec: docs/specs/simpler-gcp-setup.md. Each test names the criterion it covers.
 Every key here is made up; none of it is a real credential.
 """
 
+from contextlib import contextmanager
 import json
 import logging
 from pathlib import Path
+import shutil
 import tempfile
+from unittest.mock import patch
 import uuid
 
-from aiogeodrops import GeoDropsCredentialsError, GeoDropsQueryError
+from aiogeodrops import GeoDropsAuthError, GeoDropsCredentialsError, GeoDropsQueryError
 from aiohttp import FormData
 import pytest
 
@@ -634,3 +637,167 @@ async def test_reconfigure_rejected_upload_leaves_the_entry_alone(
     await hass.async_block_till_done()
     assert result["reason"] == "reconfigure_successful"
     assert entry.data == {PROJECT: "new-project", KEY_JSON: key}
+
+
+# --- Review follow-ups -------------------------------------------------------
+
+
+@contextmanager
+def _reads_in(upload_dir):
+    """Record every read of a file under `upload_dir` while the block runs."""
+    reads = []
+
+    def _spy(real):
+        def _wrapper(self, *args, **kwargs):
+            if self.is_relative_to(upload_dir):
+                reads.append(self.name)
+            return real(self, *args, **kwargs)
+
+        return _wrapper
+
+    with (
+        patch.object(Path, "open", _spy(Path.open)),
+        patch.object(Path, "read_bytes", _spy(Path.read_bytes)),
+        patch.object(Path, "read_text", _spy(Path.read_text)),
+    ):
+        yield reads
+
+
+@pytest.mark.parametrize(
+    "content",
+    [_key() + " " * MAX_KEY_BYTES, b"\xff\xfe\x00not utf-8"],
+    ids=["too-large", "not-utf-8"],
+)
+async def test_rejected_upload_is_still_not_a_key_when_submitted_again(
+    hass, upload, content
+):
+    # Spec edge case: the form sends the same upload again, and the answer
+    # must stay "not a key", not turn into "choose the file again"
+    file_id = await upload(content)
+    result = await _submit(hass, await _start(hass), **{KEY_FILE: file_id})
+    _assert_error(result, "user", {"base": "invalid_credentials"})
+
+    result = await _submit(hass, result, **{KEY_FILE: file_id})
+    _assert_error(result, "user", {"base": "invalid_credentials"})
+    assert FakeGeoDropsClient.created == []
+
+    await _finish(hass, await _submit(hass, result, **{KEY_FILE: await upload(_key())}))
+
+
+async def test_key_file_with_a_byte_order_mark_is_accepted(hass, upload):
+    # Spec edge case: a key saved by an editor that adds a UTF-8 BOM is still
+    # UTF-8 JSON
+    key = _key("my-ha-bigquery")
+    file_id = await upload(b"\xef\xbb\xbf" + key.encode())
+
+    result = await _submit(hass, await _start(hass), **{KEY_FILE: file_id})
+    result = await _finish(hass, result)
+    assert result["data"] == {PROJECT: "my-ha-bigquery", KEY_JSON: key}
+
+
+async def test_oversized_upload_is_never_read(hass, upload, upload_dir):
+    # Spec edge case: "an oversized file is not read into memory"
+    result = await _start(hass)
+    file_id = await upload(_key() + " " * MAX_KEY_BYTES)
+    with _reads_in(upload_dir) as reads:
+        result = await _submit(hass, result, **{KEY_FILE: file_id})
+    _assert_error(result, "user", {"base": "invalid_credentials"})
+    assert reads == []
+    assert _held(upload_dir) == []
+
+    # The same check does see a key of normal size being read.
+    file_id = await upload(_key())
+    with _reads_in(upload_dir) as reads:
+        result = await _submit(hass, result, **{KEY_FILE: file_id})
+    assert "geodrops-key.json" in reads
+    await _finish(hass, result)
+
+
+async def test_upload_that_cannot_be_read(hass, upload, upload_dir):
+    # Spec edge case, extended: a file Home Assistant holds but can't read
+    # gets the same "choose the file again" error, and is still deleted
+    file_id = await upload(_key())
+    result = await _start(hass)
+    with patch.object(Path, "read_bytes", side_effect=OSError("made-up failure")):
+        result = await _submit(hass, result, **{KEY_FILE: file_id})
+    _assert_error(result, "user", {"base": "upload_missing"})
+    assert FakeGeoDropsClient.created == []
+    assert _held(upload_dir) == []
+
+    await _finish(hass, await _submit(hass, result, **{KEY_FILE: await upload(_key())}))
+
+
+async def test_upload_that_cannot_be_deleted_is_reported_without_details(
+    hass, upload, upload_dir, caplog
+):
+    # Spec criterion 12: when Home Assistant can't remove the upload, say so,
+    # but never where the file is or which upload it was
+    key = _key("my-ha-bigquery")
+    file_id = await upload(key)
+    real_rmtree = shutil.rmtree
+
+    def _fail_in_upload_dir(path, *args, **kwargs):
+        if Path(path).is_relative_to(upload_dir):
+            raise OSError(f"made-up failure removing {path}")
+        return real_rmtree(path, *args, **kwargs)
+
+    result = await _start(hass)
+    with patch(
+        "homeassistant.components.file_upload.shutil.rmtree",
+        side_effect=_fail_in_upload_dir,
+    ):
+        result = await _submit(hass, result, **{KEY_FILE: file_id})
+    assert _held(upload_dir) == ["geodrops-key.json"]  # the key is still on disk
+
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and record.name.startswith("custom_components.geodrops")
+    ]
+    assert len(warnings) == 1
+    assert "could not delete" in warnings[0].getMessage()
+    assert warnings[0].exc_info is None
+    assert str(upload_dir) not in caplog.text
+    assert file_id not in caplog.text
+    assert "made-up failure" not in caplog.text
+
+    # The key itself was read, so setup carries on.
+    result = await _finish(hass, result)
+    assert result["data"] == {PROJECT: "my-ha-bigquery", KEY_JSON: key}
+
+
+async def test_error_text_naming_the_account_is_never_logged(
+    hass, upload, upload_dir, caplog
+):
+    # Spec criterion 12: Google's error text can name the service account and
+    # the project, and a library error could quote the key
+    caplog.set_level(logging.DEBUG)
+    key = _key(private_key="made-up-secret-in-the-key")
+    account = json.loads(key)["client_email"]
+    file_ids = []
+
+    result = await _start(hass)
+    for error, shown in (
+        (
+            GeoDropsQueryError(f"403 {account} lacks bigquery.jobs.create"),
+            "cannot_connect",
+        ),
+        (GeoDropsAuthError(f"invalid_grant for {account}"), "invalid_auth"),
+        (GeoDropsCredentialsError(f"private_key could not be loaded: {key}"), None),
+    ):
+        file_ids.append(await upload(key))
+        if shown is None:
+            with patch_client_init(error):
+                result = await _submit(hass, result, **{KEY_FILE: file_ids[-1]})
+            shown = "invalid_credentials"
+        else:
+            with patch_client("validate_access", side_effect=error):
+                result = await _submit(hass, result, **{KEY_FILE: file_ids[-1]})
+        _assert_error(result, "user", {"base": shown})
+
+    assert "made-up-secret" not in caplog.text
+    assert account not in caplog.text
+    assert str(upload_dir) not in caplog.text
+    assert "geodrops-key.json" not in caplog.text
+    assert [file_id for file_id in file_ids if file_id in caplog.text] == []

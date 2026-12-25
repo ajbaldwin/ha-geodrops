@@ -131,7 +131,7 @@
       "device_not_found": "No readings found for that serial in the last 7 days. Check the serial.",
       "duplicate_device": "That serial is already configured.",
       "invalid_auth": "Google rejected the stored service-account key. Update it via the integration's Reconfigure option, then try again.",
-      "invalid_credentials": "The stored service-account JSON could not be parsed. Paste a new key via the integration's Reconfigure option, then try again.",
+      "invalid_credentials": "The stored service-account JSON could not be parsed. Upload or paste a new key via the integration's Reconfigure option, then try again.",
       "warn_above_skip": "Must not be more than \"Mark unavailable after\".",
       "expire_below_interval": "Must be longer than the poll interval, or sensors go unavailable between polls.",
       "unknown": "Unexpected error. Check the Home Assistant log for details."
