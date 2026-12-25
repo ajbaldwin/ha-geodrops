@@ -56,7 +56,7 @@ class GeoDropsEntity(CoordinatorEntity[GeoDropsCoordinator]):
 
     @property
     def _active(self) -> bool:
-        """Whether the probe is in service, per the entry's current options.
+        """Whether the probe is in service, per its subentry as stored now.
 
         Not read from `self._device`: that copy is stale after a toggle.
         """

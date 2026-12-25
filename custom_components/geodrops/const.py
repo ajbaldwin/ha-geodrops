@@ -18,12 +18,17 @@ MAX_KEY_FILE_BYTES: Final = 64 * 1024
 
 # Keys in entry.options.
 CONF_ALERT_HOURS: Final = "offline_alert_hours"
-CONF_DEVICES: Final = "devices"  # A list of DeviceConfig.
+CONF_DEVICES: Final = "devices"  # Entry version 1 only: the probes, now subentries.
 CONF_EXPIRE_MINUTES: Final = "expire_after_minutes"
 CONF_LOOKBACK_HOURS: Final = "lookback_hours"
 CONF_SCAN_INTERVAL: Final = "scan_interval_minutes"
 CONF_SKIP_HOURS: Final = "staleness_skip_hours"
 CONF_WARN_HOURS: Final = "staleness_warn_hours"
+
+# Each probe is a config subentry of this type. Its title is the probe's name,
+# its unique id the serial, and its data holds DEV_ID and, optionally, DEV_AREA
+# and DEV_ACTIVE.
+SUBENTRY_PROBE: Final = "probe"
 
 # Keys in each DeviceConfig.
 DEV_ACTIVE: Final = "active"  # Optional: False when the probe is out of service.
@@ -47,7 +52,7 @@ MAX_LOOKBACK_HOURS: Final = 168
 
 
 class DeviceConfig(TypedDict):
-    """A probe as stored in entry.options[CONF_DEVICES]."""
+    """A probe, as read from its subentry (see coordinator.probes)."""
 
     serial: str
     device_id: int

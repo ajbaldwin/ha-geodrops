@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import const
-from .coordinator import GeoDropsConfigEntry
+from .coordinator import GeoDropsConfigEntry, probes
 from .entity import GeoDropsEntity
 
 # The coordinator does all fetching, so entity updates need no limit.
@@ -57,7 +57,8 @@ async def async_setup_entry(
 ) -> None:
     """Add the Active switch for every configured probe."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        GeoDropsActiveSwitch(coordinator, device, ACTIVE_DESCRIPTION)
-        for device in coordinator.devices
-    )
+    for subentry_id, device in probes(entry).items():
+        async_add_entities(
+            [GeoDropsActiveSwitch(coordinator, device, ACTIVE_DESCRIPTION)],
+            config_subentry_id=subentry_id,
+        )

@@ -22,7 +22,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import const
 from .const import DeviceConfig
-from .coordinator import GeoDropsConfigEntry, GeoDropsCoordinator
+from .coordinator import GeoDropsConfigEntry, GeoDropsCoordinator, probes
 from .entity import GeoDropsEntity
 from .transform import (
     ERROR_CODES,
@@ -130,7 +130,7 @@ async def async_setup_entry(
 ) -> None:
     """Add the binary sensors for every configured probe."""
     coordinator = entry.runtime_data
-    entities: list[GeoDropsBinarySensor] = []
-    for device in coordinator.devices:
-        entities.extend(build_binary_sensors(coordinator, device))
-    async_add_entities(entities)
+    for subentry_id, device in probes(entry).items():
+        async_add_entities(
+            build_binary_sensors(coordinator, device), config_subentry_id=subentry_id
+        )
