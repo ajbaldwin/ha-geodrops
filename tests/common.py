@@ -8,13 +8,13 @@ from types import MappingProxyType
 from unittest.mock import AsyncMock, patch
 
 from aiogeodrops import DeviceReading
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.geodrops import const
 from custom_components.geodrops.config_flow import GeoDropsConfigFlow
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.util import dt as dt_util
+from tests.ha import MockConfigEntry
 
 # The probes most tests use, in the shape tests describe a probe: its serial,
 # GeoDrops device id and name, and optionally "area_id" and "active".

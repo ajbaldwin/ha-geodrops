@@ -1,0 +1,3 @@
+# The newest Home Assistant the tests run on. This is Home Assistant's own test
+# package; its version is the Home Assistant version. Dependabot raises it.
+pytest-homeassistant==2026.12.3

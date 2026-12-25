@@ -15,7 +15,6 @@ from aiogeodrops import (
     GeoDropsCredentialsError,
 )
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.geodrops import const
 from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
@@ -33,6 +32,7 @@ from tests.common import (
     serials,
     subentry_of,
 )
+from tests.ha import MockConfigEntry
 
 
 def _reading(device_id=1002):

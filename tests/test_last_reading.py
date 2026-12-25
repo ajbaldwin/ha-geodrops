@@ -4,10 +4,6 @@ from datetime import timedelta
 
 from aiogeodrops import DeviceReading
 from freezegun.api import FrozenDateTimeFactory
-from pytest_homeassistant_custom_component.common import (
-    async_fire_time_changed,
-    mock_restore_cache_with_extra_data,
-)
 
 from custom_components.geodrops import const
 from homeassistant.components.sensor import SensorExtraStoredData
@@ -15,6 +11,7 @@ from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 from tests.common import patch_client, probe_entry
+from tests.ha import async_fire_time_changed, mock_restore_cache_with_extra_data
 
 LAST = "sensor.front_last_reading"
 MOISTURE = "sensor.front_dominant_moisture"

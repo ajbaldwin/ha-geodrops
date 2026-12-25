@@ -11,7 +11,6 @@ from aiogeodrops import (
     GeoDropsQueryError,
 )
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.geodrops import (
     async_migrate_entry,
@@ -43,6 +42,7 @@ from tests.common import (
     serials,
     subentry_of,
 )
+from tests.ha import ONE_ENTRY_PER_DEVICE, MockConfigEntry
 
 
 def _reading(device_id=1001):
@@ -784,9 +784,11 @@ async def test_deleting_a_probe_through_home_assistants_device_page_command(
         device = probe_device(hass, entry, "AAA111")
         client = await hass_ws_client(hass)
 
-        await client.send_json_auto_id(
-            {"type": "config/device_registry/remove", "device_id": device.id}
-        )
+        command = {"type": "config/device_registry/remove", "device_id": device.id}
+        if not ONE_ENTRY_PER_DEVICE:
+            command["type"] = "config/device_registry/remove_config_entry"
+            command["config_entry_id"] = entry.entry_id
+        await client.send_json_auto_id(command)
         response = await client.receive_json()
         await hass.async_block_till_done()
 
