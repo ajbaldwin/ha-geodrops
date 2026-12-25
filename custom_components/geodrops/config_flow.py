@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
 import logging
 from typing import Any
 
@@ -14,6 +15,7 @@ from aiogeodrops import (
 )
 import voluptuous as vol
 
+from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
@@ -24,6 +26,8 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     AreaSelector,
+    FileSelector,
+    FileSelectorConfig,
     TextSelector,
     TextSelectorConfig,
 )
@@ -52,16 +56,73 @@ _SETTINGS: list[tuple[str, int, int, int]] = [
 
 
 class _FlowError(Exception):
-    """A check failed; `key` is the form's error key."""
+    """A check failed; `key` is the form's error key, shown on `field`."""
 
-    def __init__(self, key: str) -> None:
+    def __init__(self, key: str, field: str = "base") -> None:
         super().__init__(key)
         self.key = key
+        self.field = field
 
 
-def _credentials_field() -> TextSelector:
-    """Return a multi-line field for pasting a JSON key."""
-    return TextSelector(TextSelectorConfig(multiline=True))
+def _key_fields() -> dict[vol.Marker, Any]:
+    """Return the two ways to give a JSON key: upload the file, or paste it."""
+    return {
+        vol.Optional(const.CONF_CREDENTIALS_FILE): FileSelector(
+            FileSelectorConfig(accept=".json,application/json")
+        ),
+        vol.Optional(const.CONF_CREDENTIALS_JSON): TextSelector(
+            TextSelectorConfig(multiline=True)
+        ),
+    }
+
+
+def _key_object(credentials_json: str) -> dict[str, Any] | None:
+    """Return a key's JSON object, or None if the text is not one."""
+    try:
+        key = json.loads(credentials_json)
+    except ValueError:
+        return None
+    return key if isinstance(key, dict) else None
+
+
+def _key_project(credentials_json: str) -> str | None:
+    """Return the project a key was made in, or None if it names none."""
+    project = (_key_object(credentials_json) or {}).get("project_id")
+    return (project.strip() or None) if isinstance(project, str) else None
+
+
+def _project(user_input: dict[str, Any], credentials_json: str) -> str:
+    """Return the project to query in: the one typed in, else the key's own.
+
+    Raises _FlowError on the project field when there is neither.
+    """
+    typed: str = (user_input.get(const.CONF_PROJECT_ID) or "").strip()
+    if project := typed or _key_project(credentials_json):
+        return project
+    raise _FlowError("project_required", const.CONF_PROJECT_ID)
+
+
+def _read_key_file(hass: HomeAssistant, file_id: str) -> str:
+    """Return the text of an uploaded key file. Raises _FlowError.
+
+    Blocking: call it in the executor. Home Assistant deletes the upload when
+    the `with` block ends, whatever happens inside it. The file is a
+    credential, so nothing here logs its path, its upload id or its contents,
+    or chains an exception that carries them.
+    """
+    try:
+        with process_uploaded_file(hass, file_id) as path:
+            # Check the size first: the upload itself may be up to 100 MB.
+            if path.stat().st_size > const.MAX_KEY_FILE_BYTES:
+                raise _FlowError("invalid_credentials")
+            data = path.read_bytes()
+    except ValueError, OSError:
+        # Home Assistant no longer has the upload, or it can't be read.
+        raise _FlowError("upload_missing") from None
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        raise _FlowError("invalid_credentials") from None
 
 
 def _device_schema() -> vol.Schema:
@@ -174,32 +235,62 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
         """Start with no project or key; the user step sets them."""
         self._project_id = ""
         self._credentials_json = ""
+        # The last upload read, as (upload id, text). Reading an upload deletes
+        # it, and the form sends the same id again when it is resubmitted
+        # after an error.
+        self._upload: tuple[str, str] | None = None
+
+    async def _async_submitted_key(self, user_input: dict[str, Any]) -> str | None:
+        """Return the key uploaded or pasted, or None for neither. Raises _FlowError.
+
+        An upload is always read, and so deleted, even when the submit is then
+        refused.
+        """
+        pasted: str = (user_input.get(const.CONF_CREDENTIALS_JSON) or "").strip()
+        file_id: str | None = user_input.get(const.CONF_CREDENTIALS_FILE)
+        if file_id:
+            if self._upload is None or self._upload[0] != file_id:
+                text = await self.hass.async_add_executor_job(
+                    _read_key_file, self.hass, file_id
+                )
+                self._upload = (file_id, text.strip())
+            if pasted:
+                # Picking one for the user could save a key they didn't mean.
+                raise _FlowError("key_both")
+            key = self._upload[1]
+        elif pasted:
+            key = pasted
+        else:
+            return None
+        if _key_object(key) is None:
+            raise _FlowError("invalid_credentials")
+        return key
+
+    async def _async_new_key(self, user_input: dict[str, Any]) -> str:
+        """Return the key uploaded or pasted. Raises _FlowError if there is none."""
+        if (key := await self._async_submitted_key(user_input)) is None:
+            raise _FlowError("key_required")
+        return key
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for the GCP project and key, and check they can query."""
+        """Ask for the key, and check it can query in its project."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            project_id = user_input[const.CONF_PROJECT_ID].strip()
-            await self.async_set_unique_id(project_id)
-            self._abort_if_unique_id_configured()
             try:
-                await _validate_credentials(
-                    self.hass, project_id, user_input[const.CONF_CREDENTIALS_JSON]
-                )
+                credentials_json = await self._async_new_key(user_input)
+                project_id = _project(user_input, credentials_json)
+                await self.async_set_unique_id(project_id)
+                self._abort_if_unique_id_configured()
+                await _validate_credentials(self.hass, project_id, credentials_json)
             except _FlowError as err:
-                errors["base"] = err.key
+                errors[err.field] = err.key
             else:
                 self._project_id = project_id
-                self._credentials_json = user_input[const.CONF_CREDENTIALS_JSON]
+                self._credentials_json = credentials_json
                 return await self.async_step_add_device()
-        schema = vol.Schema(
-            {
-                vol.Required(const.CONF_PROJECT_ID): str,
-                vol.Required(const.CONF_CREDENTIALS_JSON): _credentials_field(),
-            }
-        )
+        schema = vol.Schema({**_key_fields(), vol.Optional(const.CONF_PROJECT_ID): str})
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
     async def async_step_add_device(
@@ -247,21 +338,19 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
         entry = self._get_reauth_entry()
         project_id: str = entry.data[const.CONF_PROJECT_ID]
         if user_input is not None:
-            credentials_json = user_input[const.CONF_CREDENTIALS_JSON]
             try:
+                credentials_json = await self._async_new_key(user_input)
+                # The entry's project is kept, whichever project the key names.
                 await _validate_credentials(self.hass, project_id, credentials_json)
             except _FlowError as err:
-                errors["base"] = err.key
+                errors[err.field] = err.key
             else:
                 return self.async_update_reload_and_abort(
                     entry, data_updates={const.CONF_CREDENTIALS_JSON: credentials_json}
                 )
-        schema = vol.Schema(
-            {vol.Required(const.CONF_CREDENTIALS_JSON): _credentials_field()}
-        )
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=schema,
+            data_schema=vol.Schema(_key_fields()),
             errors=errors,
             description_placeholders={"project_id": project_id},
         )
@@ -272,20 +361,22 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
         """Change the GCP project and/or rotate the key without re-adding probes."""
         errors: dict[str, str] = {}
         entry = self._get_reconfigure_entry()
-        current_project = entry.data[const.CONF_PROJECT_ID]
+        current_project: str = entry.data[const.CONF_PROJECT_ID]
+        stored_key: str = entry.data[const.CONF_CREDENTIALS_JSON]
         if user_input is not None:
-            project_id = user_input[const.CONF_PROJECT_ID].strip()
-            # A blank key field keeps the stored key.
-            credentials_json: str = (
-                user_input.get(const.CONF_CREDENTIALS_JSON) or ""
-            ).strip() or entry.data[const.CONF_CREDENTIALS_JSON]
-            if project_id != current_project:
-                await self.async_set_unique_id(project_id)
-                self._abort_if_unique_id_configured()
             try:
+                # No file and no pasted key keeps the stored key.
+                credentials_json = (
+                    await self._async_submitted_key(user_input) or stored_key
+                )
+                # A blank project means the project of the key now in use.
+                project_id = _project(user_input, credentials_json)
+                if project_id != current_project:
+                    await self.async_set_unique_id(project_id)
+                    self._abort_if_unique_id_configured()
                 await _validate_credentials(self.hass, project_id, credentials_json)
             except _FlowError as err:
-                errors["base"] = err.key
+                errors[err.field] = err.key
             else:
                 return self.async_update_reload_and_abort(
                     entry,
@@ -295,14 +386,19 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
                         const.CONF_CREDENTIALS_JSON: credentials_json,
                     },
                 )
-        schema = vol.Schema(
-            {
-                vol.Required(const.CONF_PROJECT_ID, default=current_project): str,
-                vol.Optional(const.CONF_CREDENTIALS_JSON): _credentials_field(),
-            }
-        )
+        # Pre-fill the project only when the user typed it in: one that came
+        # from the stored key should follow a new key to its project. It is a
+        # suggested value because a default can't be cleared.
+        suggested: dict[str, Any] = {}
+        if user_input is not None:
+            suggested = {const.CONF_PROJECT_ID: user_input.get(const.CONF_PROJECT_ID)}
+        elif current_project != _key_project(stored_key):
+            suggested = {const.CONF_PROJECT_ID: current_project}
+        schema = vol.Schema({**_key_fields(), vol.Optional(const.CONF_PROJECT_ID): str})
         return self.async_show_form(
-            step_id="reconfigure", data_schema=schema, errors=errors
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+            errors=errors,
         )
 
     @staticmethod

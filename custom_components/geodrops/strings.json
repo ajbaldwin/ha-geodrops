@@ -3,14 +3,16 @@
     "step": {
       "user": {
         "title": "Connect GeoDrops to Google BigQuery",
-        "description": "Paste your Google Cloud service-account JSON key and enter your GCP project id. The service account needs the BigQuery Job User role on your own project. New to this? See the integration documentation (linked below) for a step-by-step setup guide.",
+        "description": "Upload your Google Cloud service-account JSON key file, or paste its contents. The service account needs the BigQuery Job User role on your own project. New to this? See the integration documentation (linked below) for a step-by-step setup guide.",
         "data": {
-          "project_id": "GCP project id",
-          "credentials_json": "Service-account JSON"
+          "credentials_file": "Service-account key file",
+          "credentials_json": "Or paste the key's JSON",
+          "project_id": "GCP project id (optional)"
         },
         "data_description": {
-          "project_id": "Your own Google Cloud project, where the queries run and are billed. Not GeoDrops' project.",
-          "credentials_json": "The full contents of the JSON key file you downloaded for the service account."
+          "credentials_file": "The JSON key file you downloaded for the service account. Home Assistant deletes the uploaded copy once it has read it.",
+          "credentials_json": "The full contents of the JSON key file. Use this or the upload, not both.",
+          "project_id": "Leave blank to use the key's own project. Fill it in only if the queries should run and be billed in a different project of yours. Never GeoDrops' project."
         }
       },
       "add_device": {
@@ -29,29 +31,37 @@
       },
       "reauth_confirm": {
         "title": "Update the GeoDrops service-account key",
-        "description": "Google is no longer accepting the stored service-account key for project {project_id} (it was probably deleted, revoked, or its service account was disabled). Create a new JSON key for the service account and paste its full contents below. Your probes and settings are kept.",
+        "description": "Google is no longer accepting the stored service-account key for project {project_id} (it was probably deleted, revoked, or its service account was disabled). Create a new JSON key for the service account, then upload the file or paste its contents below. Your probes and settings are kept.",
         "data": {
-          "credentials_json": "Service-account JSON"
+          "credentials_file": "Service-account key file",
+          "credentials_json": "Or paste the key's JSON"
         },
         "data_description": {
-          "credentials_json": "The full contents of the new JSON key file."
+          "credentials_file": "The new JSON key file. Home Assistant deletes the uploaded copy once it has read it.",
+          "credentials_json": "The full contents of the new JSON key file. Use this or the upload, not both."
         }
       },
       "reconfigure": {
         "title": "Reconfigure GeoDrops",
-        "description": "Change the GCP project the queries run and bill in, or paste a new service-account JSON key to rotate it. Your probes and settings are kept.",
+        "description": "Upload or paste a new service-account JSON key to rotate it, or change the GCP project the queries run and bill in. Your probes and settings are kept.",
         "data": {
-          "project_id": "GCP project id",
-          "credentials_json": "Service-account JSON"
+          "credentials_file": "Service-account key file",
+          "credentials_json": "Or paste the key's JSON",
+          "project_id": "GCP project id (optional)"
         },
         "data_description": {
-          "project_id": "Your own Google Cloud project, where the queries run and are billed. Not GeoDrops' project.",
-          "credentials_json": "Leave blank to keep the current key."
+          "credentials_file": "A new JSON key file. Leave this and the paste field empty to keep the current key.",
+          "credentials_json": "The full contents of a new JSON key file. Use this or the upload, not both.",
+          "project_id": "Leave blank to use the project of the key in use. Fill it in only if the queries should run and be billed in a different project of yours. Never GeoDrops' project."
         }
       }
     },
     "error": {
-      "invalid_credentials": "The service-account JSON could not be parsed.",
+      "invalid_credentials": "That is not a service-account JSON key. Use the key file exactly as you downloaded it from Google Cloud.",
+      "key_required": "Upload the service-account key file, or paste its contents.",
+      "key_both": "You uploaded a key file and pasted a key. Use only one: remove the file or clear the pasted text.",
+      "upload_missing": "Home Assistant could not read the uploaded file. Choose the file again.",
+      "project_required": "This key does not name a project. Enter your GCP project id.",
       "cannot_connect": "Could not query BigQuery. Check the project id and that the service account has BigQuery Job User.",
       "device_not_found": "No readings found for that serial in the last 7 days. Check the serial.",
       "invalid_auth": "Google rejected this service-account key. It may have been deleted or revoked, or its service account disabled. Create a new JSON key and try again.",

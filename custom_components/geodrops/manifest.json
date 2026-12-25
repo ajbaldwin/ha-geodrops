@@ -4,6 +4,7 @@
   "categories": ["garden_plants"],
   "codeowners": ["@ajbaldwin"],
   "config_flow": true,
+  "dependencies": ["file_upload"],
   "documentation": "https://github.com/ajbaldwin/ha-geodrops",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/ajbaldwin/ha-geodrops/issues",
