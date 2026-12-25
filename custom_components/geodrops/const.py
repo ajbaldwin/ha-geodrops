@@ -10,6 +10,12 @@ DOMAIN: Final = "geodrops"
 CONF_CREDENTIALS_JSON: Final = "credentials_json"
 CONF_PROJECT_ID: Final = "project_id"
 
+# The upload field in the credential forms. Its value is an upload id and is
+# never stored: the file's contents go in CONF_CREDENTIALS_JSON.
+CONF_CREDENTIALS_FILE: Final = "credentials_file"
+# The largest key file the forms accept. A real key is under 3 KB.
+MAX_KEY_FILE_BYTES: Final = 64 * 1024
+
 # Keys in entry.options.
 CONF_ALERT_HOURS: Final = "offline_alert_hours"
 CONF_DEVICES: Final = "devices"  # A list of DeviceConfig.
