@@ -140,6 +140,30 @@ async def _lookup_device_id(
     return reading.device_id
 
 
+async def _find_device_id(
+    hass: HomeAssistant,
+    project_id: str,
+    credentials_json: str,
+    serial: str,
+    lookback_hours: int = const.DEFAULT_LOOKBACK_HOURS,
+) -> int:
+    """Find a probe's device id for adding it. Raises _FlowError.
+
+    Search the lookback window, then the longest one the options allow. Most
+    probes report within the first, so the wider (costlier) query rarely runs.
+    """
+    try:
+        return await _lookup_device_id(
+            hass, project_id, credentials_json, serial, lookback_hours
+        )
+    except _FlowError as err:
+        if err.key != "device_not_found" or lookback_hours >= const.MAX_LOOKBACK_HOURS:
+            raise
+    return await _lookup_device_id(
+        hass, project_id, credentials_json, serial, const.MAX_LOOKBACK_HOURS
+    )
+
+
 class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
     """Set up GeoDrops: a GCP project and key, then the first probe."""
 
@@ -186,7 +210,10 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
         if user_input is not None:
             serial = user_input[const.DEV_SERIAL].strip().upper()
             try:
-                device_id = await self._lookup_first_device(serial)
+                # There is no lookback setting yet: the default window first.
+                device_id = await _find_device_id(
+                    self.hass, self._project_id, self._credentials_json, serial
+                )
             except _FlowError as err:
                 errors["base"] = err.key
             else:
@@ -204,28 +231,6 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
                 )
         return self.async_show_form(
             step_id="add_device", data_schema=_device_schema(), errors=errors
-        )
-
-    async def _lookup_first_device(self, serial: str) -> int:
-        """Find the first probe's device id. Raises _FlowError.
-
-        There is no lookback setting yet, so search the default window, then
-        the longest one the options allow. Most probes report within the
-        default, so the wider (costlier) query rarely runs.
-        """
-        try:
-            return await _lookup_device_id(
-                self.hass, self._project_id, self._credentials_json, serial
-            )
-        except _FlowError as err:
-            if err.key != "device_not_found":
-                raise
-        return await _lookup_device_id(
-            self.hass,
-            self._project_id,
-            self._credentials_json,
-            serial,
-            const.MAX_LOOKBACK_HOURS,
         )
 
     async def async_step_reauth(
@@ -345,7 +350,7 @@ class GeoDropsOptionsFlow(OptionsFlowWithReload):
             else:
                 data = self.config_entry.data
                 try:
-                    device_id = await _lookup_device_id(
+                    device_id = await _find_device_id(
                         self.hass,
                         data[const.CONF_PROJECT_ID],
                         data[const.CONF_CREDENTIALS_JSON],

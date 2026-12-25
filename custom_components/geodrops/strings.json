@@ -82,7 +82,7 @@
           "area_id": "Area (optional)"
         },
         "data_description": {
-          "serial": "The probe's serial number as shown in the GeoDrops app. It must have reported within the BigQuery lookback in Advanced Options (12 hours by default).",
+          "serial": "The probe's serial number as shown in the GeoDrops app. It must have reported in the last week.",
           "name": "The name of the probe's device in Home Assistant.",
           "area_id": "The area to put the new device in. You can change it later on the device page."
         }
@@ -118,7 +118,7 @@
     },
     "error": {
       "cannot_connect": "Could not query BigQuery.",
-      "device_not_found": "No readings found for that serial within the lookback window (Advanced options).",
+      "device_not_found": "No readings found for that serial in the last 7 days. Check the serial.",
       "duplicate_device": "That serial is already configured.",
       "invalid_auth": "Google rejected the stored service-account key. Update it via the integration's Reconfigure option, then try again.",
       "invalid_credentials": "The stored service-account JSON could not be parsed. Paste a new key via the integration's Reconfigure option, then try again.",
