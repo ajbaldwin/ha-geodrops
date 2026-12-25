@@ -3,13 +3,28 @@ from unittest.mock import MagicMock, PropertyMock, patch
 import pytest
 
 from tests.common import FakeGeoDropsClient, fresh_reading, patch_client
-
-pytest_plugins = "pytest_homeassistant_custom_component"
+from tests.deprecated_calls import take_reports
 
 
 @pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
-    """Let hass.config_entries.flow discover custom_components/geodrops in tests."""
+def fail_on_deprecated_calls():
+    """Fail a test in which Home Assistant reports a deprecated call of ours.
+
+    The first test to run also answers for reports made during imports.
+    """
+    yield
+    assert take_reports() == []
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(
+    fail_on_deprecated_calls, enable_custom_integrations
+):
+    """Let hass.config_entries.flow discover custom_components/geodrops in tests.
+
+    It asks for fail_on_deprecated_calls first so that one ends last, after
+    hass has stopped and unloaded the entries.
+    """
 
 
 @pytest.fixture

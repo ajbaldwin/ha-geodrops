@@ -39,6 +39,7 @@ from tests.common import (
     subentry_of,
     submit_key,
 )
+from tests.ha import device_links
 
 
 @pytest.fixture(autouse=True)
@@ -156,8 +157,7 @@ async def test_each_probes_device_and_entities_belong_to_its_subentry(hass, fetc
         subentry_id = subentry_of(entry, serial).subentry_id
         device = probe_device(hass, entry, serial)
         assert device.name == name
-        assert device.config_entry_id == entry.entry_id
-        assert device.config_subentry_id == subentry_id
+        assert device_links(device) == {(entry.entry_id, subentry_id)}
         entities = _entities(hass, entry, serial)
         assert len(entities) == 28
         assert {e.config_subentry_id for e in entities.values()} == {subentry_id}
@@ -194,7 +194,7 @@ async def test_adding_a_probe_creates_its_device_and_entities_with_one_reload(
     device = probe_device(hass, entry, "BBB222")
     assert device.name == "Back"
     assert device.area_id == garden.id
-    assert device.config_subentry_id == subentry_id
+    assert device_links(device) == {(entry.entry_id, subentry_id)}
     entities = _entities(hass, entry, "BBB222")
     assert len(entities) == 28
     assert {e.config_subentry_id for e in entities.values()} == {subentry_id}

@@ -4,17 +4,17 @@ from datetime import timedelta
 
 from aiogeodrops import DeviceReading
 from freezegun.api import FrozenDateTimeFactory
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-    mock_restore_cache_with_extra_data,
-)
 
 from custom_components.geodrops import const
 from custom_components.geodrops.sensor import Watering
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 from tests.common import patch_client, probe_entry
+from tests.ha import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    mock_restore_cache_with_extra_data,
+)
 
 LAST = "sensor.front_last_detected_watering"
 CONFIDENCE = "sensor.front_watering_confidence"

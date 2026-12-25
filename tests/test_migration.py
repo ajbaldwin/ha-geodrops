@@ -11,7 +11,6 @@ import inspect
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.geodrops import async_migrate_entry, const
 from custom_components.geodrops.binary_sensor import BINARY_SENSOR_DESCRIPTIONS
@@ -29,6 +28,7 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
+    label_registry as lr,
 )
 from homeassistant.util import dt as dt_util
 from tests.common import (
@@ -40,6 +40,12 @@ from tests.common import (
     probe_entry,
     serials,
     subentry_of,
+)
+from tests.ha import (
+    DEVICE_NAME_BEFORE_ENTITY_NAME,
+    ONE_ENTRY_PER_DEVICE,
+    MockConfigEntry,
+    device_links,
 )
 
 SIDE = {"serial": "CCC333", "device_id": 1003, "name": "Side"}
@@ -135,6 +141,7 @@ def _old_install(hass, minor_version=3):
     it has repairs. Back is out of service. Side's device is disabled.
     """
     garden = ar.async_get(hass).async_create("Garden")
+    lawn = lr.async_get(hass).async_create("Lawn")
     entry = _old_entry(
         hass,
         {**FRONT, "area_id": garden.id},
@@ -150,7 +157,7 @@ def _old_install(hass, minor_version=3):
     side = _register(hass, entry, SIDE)
 
     devices.async_update_device(
-        front.id, name_by_user="Lawn probe", area_id=garden.id, labels={"lawn"}
+        front.id, name_by_user="Lawn probe", area_id=garden.id, labels={lawn.label_id}
     )
     entities.async_update_entity(
         _entity_id(hass, "AAA111", "moisture"),
@@ -244,8 +251,7 @@ def _assert_linked(hass, entry, serial):
     """Assert the probe's device and all its entities are on its subentry."""
     subentry_id = subentry_of(entry, serial).subentry_id
     device = probe_device(hass, entry, serial)
-    assert device.config_entry_id == entry.entry_id
-    assert device.config_subentry_id == subentry_id
+    assert device_links(device) == {(entry.entry_id, subentry_id)}
     entities = er.async_entries_for_device(
         er.async_get(hass), device.id, include_disabled_entities=True
     )
@@ -316,7 +322,11 @@ async def test_upgrade_turns_each_probe_into_a_subentry_and_keeps_everything(
 
     # What the user changed is still in effect.
     moisture = hass.states.get("sensor.lawn_moisture")
-    assert moisture.attributes["friendly_name"] == "Lawn moisture"
+    assert moisture.attributes["friendly_name"] == (
+        "Lawn probe Lawn moisture"
+        if DEVICE_NAME_BEFORE_ENTITY_NAME
+        else "Lawn moisture"
+    )
     assert moisture.attributes["icon"] == "mdi:grass"
     assert hass.states.get(_entity_id(hass, "AAA111", "battery")) is None
     assert hass.states.get(_entity_id(hass, "AAA111", "battery_voltage")) is not None
@@ -526,7 +536,7 @@ async def test_setup_links_what_a_crash_left_unlinked(hass, fetch, removals, cap
         _entity_id(hass, "AAA111", "moisture"), new_entity_id="sensor.lawn_moisture"
     )
     before = _registered(hass, entry)
-    assert probe_device(hass, entry, "AAA111").config_subentry_id is None
+    assert device_links(probe_device(hass, entry, "AAA111")) == {(entry.entry_id, None)}
 
     await _start(hass, entry)
 
@@ -569,11 +579,11 @@ def _registry_of_2026_3(fail_leaving_the_entry=0):
     """Give the device registry Home Assistant 2026.3.0's async_update_device.
 
     It yields the calls made: ("entity", entity id, subentry id) for each
-    entity put on a subentry, and ("device", device id, arguments). The old
-    method records what it is asked and, once a device has been added to a
-    subentry and then taken off the entry itself, moves it the new way, which
-    is all the pinned Home Assistant can do. Until that second call the
-    device is, as far as this stand-in goes, on both.
+    entity put on a subentry, and ("device", device id, arguments). Where Home
+    Assistant still has the old method, the calls go on to it. Where it
+    doesn't, this stands in for it: once a device has been added to a subentry
+    and then taken off the entry itself, it moves the device the new way.
+    Until that second call the device is, as far as the stand-in goes, on both.
 
     `fail_leaving_the_entry` makes that many of the second calls raise.
     """
@@ -584,7 +594,8 @@ def _registry_of_2026_3(fail_leaving_the_entry=0):
     failures *= fail_leaving_the_entry
     move = dr.DeviceRegistry.async_update_device
     update_entity = er.EntityRegistry.async_update_entity
-    assert "new_config_subentry_id" in inspect.signature(move).parameters
+    has_old_method = "new_config_subentry_id" not in inspect.signature(move).parameters
+    assert has_old_method is not ONE_ENTRY_PER_DEVICE
 
     def _update_device_2026_3(
         registry,
@@ -608,11 +619,14 @@ def _registry_of_2026_3(fail_leaving_the_entry=0):
         calls.append(("device", device_id, arguments))
         if add_config_subentry_id is not unset:
             added[device_id] = add_config_subentry_id
+        if remove_config_entry_id is not unset and failures:
+            raise failures.pop()
+        if has_old_method:
+            return move(registry, device_id, **arguments)
         if remove_config_entry_id is not unset:
-            if failures:
-                raise failures.pop()
             # Only now is the device on its subentry alone.
             move(registry, device_id, new_config_subentry_id=added[device_id])
+        return registry.async_get(device_id)
 
     def _record_entity(registry, entity_id, **changes):
         if "config_subentry_id" in changes:
@@ -634,10 +648,9 @@ async def test_devices_are_linked_in_two_calls_where_they_cannot_be_moved(
     # `add_config_entry_id` and `add_config_subentry_id`, and taken off the
     # entry itself with `remove_config_entry_id` and
     # `remove_config_subentry_id=None`, in two calls. One call with all four
-    # deletes the device there, and removing first does too. The pinned Home
-    # Assistant can't run that code, so the registry method is replaced by one
-    # with the old parameters, which records the calls and then moves the
-    # device the new way.
+    # deletes the device there, and removing first does too. Newer versions
+    # can't run that code, so there the registry method is replaced by one with
+    # the old parameters. CI's run on the oldest version uses the real one.
     entry = _old_install(hass)
     before = _registered(hass, entry)
 

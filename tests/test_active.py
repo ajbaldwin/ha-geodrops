@@ -5,7 +5,7 @@ from datetime import timedelta
 from unittest.mock import PropertyMock, patch
 
 from aiogeodrops import DeviceReading
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+import pytest
 
 from custom_components.geodrops import const
 from homeassistant.config_entries import ConfigEntryState
@@ -26,6 +26,7 @@ from tests.common import (
     probe_issue_id,
     subentry_of,
 )
+from tests.ha import ONE_ENTRY_PER_DEVICE, MockConfigEntry
 
 SWITCH = "switch.front_active"
 
@@ -312,6 +313,10 @@ async def test_disabled_probe_is_not_polled_and_drops_its_repairs(hass):
     assert _issues(hass) == []
 
 
+@pytest.mark.skipif(
+    not ONE_ENTRY_PER_DEVICE,
+    reason="Home Assistant's own device registry reads config_entries before 2026.8",
+)
 async def test_disabling_a_probe_works_without_the_devices_config_entries(hass):
     # Home Assistant 2027.10 removes DeviceEntry.config_entries.
     entry = _two_probes(hass)

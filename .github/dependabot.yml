@@ -12,9 +12,16 @@ updates:
     schedule:
       interval: monthly
     groups:
+      # On its own, so a Home Assistant release that breaks the tests doesn't
+      # hold back the other updates.
+      home-assistant:
+        patterns: ["pytest-homeassistant"]
       dev:
         patterns: ["*"]
+        exclude-patterns: ["pytest-homeassistant"]
     ignore:
-      # Newer releases track HA 2026.10+, which moved config-flow schemas to
-      # probatio. Hold until the minimum HA version is raised to match.
+      # Retired in favor of pytest-homeassistant. requirements-dev.txt holds it
+      # at HA 2026.9: 2026.10 moved config-flow schemas to probatio, which mypy
+      # rejects until the minimum HA version is raised to match.
+      # requirements-ha-minimum.txt holds it at the oldest supported version.
       - dependency-name: "pytest-homeassistant-custom-component"

@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import timedelta
+from functools import partial
 from unittest.mock import MagicMock
 
 from aiogeodrops import DeviceReading
@@ -8,7 +9,7 @@ from custom_components.geodrops import const
 from custom_components.geodrops.sensor import SENSOR_DESCRIPTIONS, build_sensors
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import EntityCategory
-from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.util import dt as dt_util
 
 
@@ -134,11 +135,17 @@ async def test_device_info_area_and_model(hass):
     }
     sensors = build_sensors(coord, device)
     info = sensors[0].device_info
-    assert info["suggested_area"] == "Backyard"
-    assert info["model"] == "GeoDrops Droplet"
-    assert info["name"] == "Front"
-    assert info["serial_number"] == "AAA111"
-    assert "sw_version" not in info  # was hard-coded; GeoDrops doesn't report firmware
+    # A dict before Home Assistant 2026.11, a dataclass since.
+    read = info.get if isinstance(info, dict) else partial(getattr, info)
+    assert read("suggested_area") == "Backyard"
+    assert read("model") == "GeoDrops Droplet"
+    assert read("name") == "Front"
+    assert read("serial_number") == "AAA111"
+    # Not set: it was hard-coded, and GeoDrops doesn't report firmware.
+    if isinstance(info, dict):
+        assert "sw_version" not in info
+    else:
+        assert info.sw_version is dr.DeviceInfo().sw_version
 
 
 DEVICE = {"serial": "AAA111", "device_id": 1001, "name": "Front"}

@@ -26,3 +26,27 @@ jobs:
       - run: ruff format --check .
       - run: mypy
       - run: pytest -q --cov=custom_components/geodrops --cov-report=term-missing --cov-fail-under=100
+
+  # The same tests on the oldest and newest Home Assistant. Lint, types and
+  # coverage are checked once, above.
+  versions:
+    name: test (${{ matrix.home-assistant }} Home Assistant)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        home-assistant: [minimum, newest]
+    env:
+      REQUIREMENTS: requirements-ha-${{ matrix.home-assistant }}.txt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.14" }
+      # Installed twice for the same reason as above.
+      - run: pip install -r "$REQUIREMENTS" $(jq -r '.requirements[]' custom_components/geodrops/manifest.json)
+      - run: >-
+          pip install
+          -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')"
+          -r "$REQUIREMENTS" $(jq -r '.requirements[]' custom_components/geodrops/manifest.json)
+      - run: pytest -q
