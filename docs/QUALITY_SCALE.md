@@ -46,8 +46,8 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 | docs-actions | Exempt | No actions. |
 | docs-conditions | Exempt | No conditions. |
 | docs-triggers | Exempt | No triggers. |
-| docs-high-level-description | Done | README "What it does". |
-| docs-installation-instructions | Done | README "Prerequisites" and "Installation". |
+| docs-high-level-description | Done | README introduction and "What you get". |
+| docs-installation-instructions | Done | README "Setup", "Create your Google key" and "Installation". |
 | docs-removal-instructions | Done | README "Removing the integration". |
 | entity-event-setup | Exempt | Entities subscribe to nothing themselves: they use `CoordinatorEntity` and restore state with `RestoreEntity`. The device-registry listener belongs to the entry and is removed with `entry.async_on_unload`. |
 | entity-unique-id | Done | `{serial}_{suffix}`. |
@@ -63,8 +63,8 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 | --- | --- | --- |
 | action-exceptions | Exempt | No integration services. The Active switch's on and off only update the probe's subentry and can't fail. |
 | config-entry-unloading | Done | Unloads the platforms and removes the device-registry listener and the entry's update listener. The client uses Home Assistant's shared HTTP session, so there is nothing to close. |
-| docs-configuration-parameters | Done | README "Advanced Options" table. |
-| docs-installation-parameters | Done | The JSON key (uploaded or pasted) and the optional project ID are described. |
+| docs-configuration-parameters | Done | `docs/settings.md` "Advanced Options" table. |
+| docs-installation-parameters | Done | The JSON key (uploaded or pasted) and the optional project ID are described in README "Setup" and `docs/google-key.md` "Bill a different project". |
 | entity-unavailable | Done | Per-probe `available` from staleness and expiry. |
 | integration-owner | Done | `@ajbaldwin`. |
 | log-when-unavailable | Done | Coordinator logs failures once; staleness logs once per episode. |
@@ -80,11 +80,11 @@ coverage. Every tier was first reached in 0.6.0; see [History](#history).
 | diagnostics | Done | `diagnostics.py`. The key and project id are redacted, including from the last error. Probe serials, GeoDrops device ids, names and areas are redacted too, serials and device ids also from the last error, since the public table can be read with a serial or device id; probes are listed as `probe_1`, `probe_2`, ... in subentry order. A probe's subentry holds its name as the title and its serial as the unique id, so those are redacted as well, and subentry ids are left out. Home Assistant adds the integration's repair issues to the download, so per-probe issue ids end in the probe's Home Assistant device id, not its serial, and no issue that names a probe is persistent (a persistent issue's placeholders are exported too). |
 | discovery | Exempt | Cloud data source; nothing to discover on the network. |
 | discovery-update-info | Exempt | Same. |
-| docs-data-update | Done | README "Polling and cost", "Advanced Options" and the availability rules under "Sensors". |
-| docs-examples | Done | README "Automation examples". |
-| docs-known-limitations | Done | README "Known limitations". |
+| docs-data-update | Done | `docs/settings.md` "Polling and cost", "How fresh the data is" and "Advanced Options"; `docs/sensors.md` "When a sensor has no value". |
+| docs-examples | Done | `docs/sensors.md` "Automation examples". |
+| docs-known-limitations | Done | README "Known limitations"; `docs/settings.md` "How fresh the data is". |
 | docs-supported-devices | Done | README "Supported devices". |
-| docs-supported-functions | Done | Sensor tables. |
+| docs-supported-functions | Done | README "What you get"; `docs/sensors.md` "Sensor list". |
 | docs-troubleshooting | Done | README "Troubleshooting"; the repair issue links to it. |
 | docs-use-cases | Done | README "Use cases". |
 | dynamic-devices | Exempt | GeoDrops' table is public and shared; there is no per-account device list to watch. Probes are user-declared by serial. |
