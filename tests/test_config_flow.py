@@ -126,7 +126,10 @@ async def test_unknown_serial_shows_error(hass):
 
 
 def _existing_entry(hass, project="p", key='{"type":"old"}'):
-    entry = probe_entry(project=project, key=key)
+    """Add an entry with one probe and one changed setting."""
+    entry = probe_entry(
+        project=project, key=key, options={const.CONF_LOOKBACK_HOURS: 24}
+    )
     entry.add_to_hass(hass)
     return entry
 

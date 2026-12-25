@@ -132,6 +132,17 @@ def serials(entry):
     return [s.unique_id for s in entry.subentries.values()]
 
 
+def probes_and_settings(entry):
+    """Return the entry's probes and its Advanced Options, to compare later."""
+    return (
+        [
+            (s.subentry_id, s.subentry_type, s.title, s.unique_id, dict(s.data))
+            for s in entry.subentries.values()
+        ],
+        dict(entry.options),
+    )
+
+
 def probe_device(hass, entry, serial):
     """Return the Home Assistant device of the probe with this serial, or None."""
     found = [
