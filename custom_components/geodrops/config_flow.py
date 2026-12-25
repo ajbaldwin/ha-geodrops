@@ -132,7 +132,8 @@ async def _lookup_device_id(
     except GeoDropsError as err:
         raise _FlowError("cannot_connect") from err
     except Exception as err:
-        _LOGGER.exception("Unexpected error looking up probe %s", serial)
+        # No serial: logs get pasted into public issues.
+        _LOGGER.exception("Unexpected error looking up the probe")
         raise _FlowError("unknown") from err
     if reading is None:
         raise _FlowError("device_not_found")
@@ -143,7 +144,7 @@ class GeoDropsConfigFlow(ConfigFlow, domain=const.DOMAIN):
     """Set up GeoDrops: a GCP project and key, then the first probe."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     def __init__(self) -> None:
         """Start with no project or key; the user step sets them."""

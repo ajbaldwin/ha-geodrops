@@ -311,3 +311,13 @@ async def test_probe_lookup_errors(hass, exc, error):
     with _known_probe():
         result = await _submit_probe(hass, result["flow_id"])
     assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+
+
+async def test_unexpected_lookup_error_is_logged_without_the_serial(hass, caplog):
+    # Spec criterion 8.
+    result = await _at_add_device(hass)
+    with patch_client("lookup_serial", side_effect=RuntimeError("bug")):
+        await _submit_probe(hass, result["flow_id"], serial="ZQX987")
+    (logged,) = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert "looking up" in logged.getMessage()
+    assert "ZQX987" not in logged.getMessage()
