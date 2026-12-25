@@ -1,6 +1,6 @@
 # Spec: probes as config subentries
 
-Status: approved. PR 1 under "Phases" came with this file; PR 2 is still to do.
+Status: approved and implemented, both PRs under "Phases" included.
 
 ## Problem
 
