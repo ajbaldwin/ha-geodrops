@@ -1,12 +1,23 @@
 # Changelog
 
-## 0.9.4-beta.2 — Private diagnostics
-**Changed**
-- **Diagnostics no longer include your probes' serials, device ids, names or areas**, so they're safe to attach to a public issue; probes are listed as probe_1, probe_2 and so on.
-- **The probe serial help text says how recently a probe must have reported**: within the last week when you set up the integration, and within the lookback in Advanced Options when you add a probe later.
-- **Removing a probe explains that its device and entities are removed too.**
+## 0.10.0-beta.1 — Easier setup and probe management
+**New**
+- **Each probe has its own row on the integration's page**, with an **Add probe** button, and a menu on each row to rename or delete the probe.
+- **You can upload your Google key file** instead of pasting its contents, during setup and whenever you replace the key; pasting still works.
+- **You no longer need to enter a project id**: leave it blank and GeoDrops uses the one in your key file.
+- **A script in the README creates your Google key for you**, as an alternative to clicking through the Google Cloud console.
 
-No entity changes.
+**Changed**
+- **Configure now opens Advanced Options directly**, since adding and deleting probes moved to the integration's page.
+- **Adding another probe finds any that reported in the last 7 days**, as it already did for your first; before, it looked back 12 hours unless you had changed that setting.
+- **The README is much shorter**, with six setup steps up front and the details on separate pages.
+
+**Fixed**
+- **Diagnostics no longer include your probes' serials, device ids, names or areas**, so they're safe to attach to a public issue.
+- **The log no longer shows a probe's serial** when the probe stops reporting or starts again.
+- **GeoDrops keeps working on Home Assistant versions due in late 2027**, which drop two features it used.
+
+No new entities. Your existing probes move to their own rows the first time Home Assistant starts with this version, and keep their devices, entity ids and Active setting. Back up Home Assistant before you update: an older release can't show your probes after this change, though they return when you update again.
 
 ## 0.9.4-beta.1 — Battery warning fix
 **Fixed**
